@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pandas as pd
+from sklearn.model_selection import train_test_split
 
 # This file lives in src/, so the project folder is one level up.
 # Building the path from __file__ means it works no matter where we run from.
@@ -9,6 +10,7 @@ DATA_PATH = PROJECT_ROOT / "data" / "telco_churn.csv"
 
 TARGET = "Churn"
 ID_COLUMN = "customerID"
+RANDOM_STATE = 42  # fixed so the split is the same every time
 
 
 def load_raw(path=DATA_PATH):
@@ -40,3 +42,23 @@ def split_columns(df):
     numeric_columns = features.select_dtypes(include="number").columns.tolist()
     categorical_columns = features.select_dtypes(exclude="number").columns.tolist()
     return numeric_columns, categorical_columns
+
+
+def split_data(df):
+    """Split a cleaned DataFrame into train (60%), validation (20%) and test (20%).
+
+    Every part keeps the same share of churners as the full data (stratified).
+    Returns X_train, X_val, X_test, y_train, y_val, y_test.
+    """
+    X = df.drop(columns=TARGET)
+    y = df[TARGET]
+
+    # Step 1: keep 60% for training, set 40% aside.
+    X_train, X_rest, y_train, y_rest = train_test_split(
+        X, y, test_size=0.4, stratify=y, random_state=RANDOM_STATE
+    )
+    # Step 2: cut the 40% in half, so validation and test get 20% each.
+    X_val, X_test, y_val, y_test = train_test_split(
+        X_rest, y_rest, test_size=0.5, stratify=y_rest, random_state=RANDOM_STATE
+    )
+    return X_train, X_val, X_test, y_train, y_val, y_test

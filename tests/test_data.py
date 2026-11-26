@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from src.data import clean, split_columns
+from src.data import clean, split_columns, split_data
 
 
 @pytest.fixture
@@ -48,3 +48,39 @@ def test_split_columns_separates_numbers_from_text(raw_df):
     assert categorical == ["gender"]
     # The target must not appear in either list.
     assert "Churn" not in numeric + categorical
+
+
+@pytest.fixture
+def cleaned_df():
+    """100 made-up customers, exactly 30 of them churned."""
+    return pd.DataFrame(
+        {
+            "tenure": range(100),
+            "MonthlyCharges": [20.0 + i for i in range(100)],
+            "Churn": [1] * 30 + [0] * 70,
+        }
+    )
+
+
+def test_split_data_sizes_are_60_20_20(cleaned_df):
+    X_train, X_val, X_test, y_train, y_val, y_test = split_data(cleaned_df)
+    assert (len(X_train), len(X_val), len(X_test)) == (60, 20, 20)
+    assert len(y_train) == 60 and len(y_val) == 20 and len(y_test) == 20
+
+
+def test_split_data_has_no_overlap(cleaned_df):
+    X_train, X_val, X_test, *_ = split_data(cleaned_df)
+    all_rows = list(X_train.index) + list(X_val.index) + list(X_test.index)
+    assert len(all_rows) == len(set(all_rows)) == 100
+
+
+def test_split_data_keeps_the_churn_share_in_every_part(cleaned_df):
+    y_train, y_val, y_test = split_data(cleaned_df)[3:]
+    for part in (y_train, y_val, y_test):
+        assert part.mean() == pytest.approx(0.30, abs=0.01)
+
+
+def test_split_data_gives_the_same_split_every_time(cleaned_df):
+    first = split_data(cleaned_df)[0]
+    second = split_data(cleaned_df)[0]
+    assert list(first.index) == list(second.index)
