@@ -4,3 +4,6 @@ __pycache__/
 .ipynb_checkpoints/
 .env
 .DS_Store
+
+# saved model (rebuild with: python -m src.train)
+models/*.joblib

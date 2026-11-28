@@ -47,6 +47,13 @@ The playbook search needs extra libraries (PyTorch comes with them, so the downl
 pip install -r requirements-embeddings.txt
 ```
 
+To run the assistant, also copy `.env.example` to `.env` and put your own Gemini API key in it (the `.env` file is git-ignored and must never be committed), then train and save the churn model:
+
+```
+cp .env.example .env             # then edit .env by hand
+python -m src.train
+```
+
 ## Playbook search
 
 The assistant answers from a small set of retention-playbook documents. This part compares three ways of finding the right document for a question:
@@ -72,6 +79,21 @@ The assistant answers from a small set of retention-playbook documents. This par
 
 To reproduce: `python -m src.evaluate_search` (dev only) or `python -m src.evaluate_search --test` (also scores the test questions).
 
+## Assistant
+
+A retention agent can ask a question, optionally with one customer record. The assistant is built on Gemini (model `gemini-3.8-flash`, free tier, through the `google-genai` SDK) and has two tools:
+
+- `predict_churn`: returns a high or low risk level and the main factors raising the risk for one customer. The saved LightGBM model is trained on the training split only, and the risk threshold (0.34) was chosen on the validation split. The input is checked first: all 19 columns must be present, categories must be ones seen in training, and numbers must be inside the training range. A problem is sent back to the model as a tool error.
+- `search_playbook`: the embedding search plus reranker described above. If the best match is not similar enough to the question (cosine score below 0.22), it returns nothing, and the assistant says it can only help with retention actions from the playbook. The 0.22 cutoff sits between the lowest on-topic dev question (0.265) and the highest off-topic question (0.171). It was tuned on the same small sets, so treat it as a rough setting.
+
+**How a request works.** The tool-calling loop is written by hand (automatic function calling is off): the question goes to the model, the code runs the tool calls the model asks for through a dispatcher that rejects unknown tools and bad arguments, the results go back to the model, and this repeats for at most 4 model calls. The system prompt tells the model to use only tool results, to cite playbook documents in square brackets, never to tell a customer that a model predicted anything, and not to invent policies, amounts or discounts.
+
+**Code checks after the answer.** Every cited document must have been returned by `search_playbook` in the same request. If that fails, the API errors, a rate limit (429) persists after 2 retries, the round limit is reached, or the answer is empty, the assistant falls back to an extractive answer that quotes the retrieved passages and is flagged as `fallback`. The fallback searches with the question text only, so for a request that is just "review this customer" the passages it quotes may not fit that customer. `use_llm=False` turns the model off for tests and for when no key is set. Each request logs its tokens and latency. The free tier costs nothing, so the logged cost is always 0.0.
+
+**Tests.** The tests use a scripted fake client, so they need no network and no key: tool dispatch, unknown tools, validation errors passed back to the model, the citation check, fallback on API errors, retry on 429, the round limit, and the `use_llm=False` switch.
+
+**Live cases.** `data/assistant_cases.json` has 10 cases: a high-risk and a low-risk customer (hand-made records, not rows from the dataset), three playbook questions, three off-topic questions, one invalid customer and one prompt-injection attempt. `python -m src.run_assistant_eval` runs them against Gemini with pauses between calls and writes the pass counts to `reports/assistant_eval.json`. It does nothing if `GEMINI_API_KEY` is not set. The pass checks are simple rules, and the saved report keeps every answer so you can read them. These live cases have not been run yet, so there are no live results to report here.
+
 ## Tech stack
 
-Python, pandas, NumPy, scikit-learn, LightGBM, SHAP, matplotlib, seaborn, Streamlit, joblib, pytest
+Python, pandas, NumPy, scikit-learn, LightGBM, SHAP, matplotlib, seaborn, sentence-transformers, google-genai (Gemini), python-dotenv, Streamlit, joblib, pytest
