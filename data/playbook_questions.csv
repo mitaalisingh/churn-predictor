@@ -1,0 +1,49 @@
+question,document,split
+A caller says they feel they are paying for things they never use,price_complaints,dev
+Customer is shocked at the size of this month's invoice,price_complaints,test
+What is the biggest reduction I can grant without asking my manager?,discount_rules,dev
+Can I give a customer two different promotions at the same time?,discount_rules,test
+A household only does email and video calls but pays for top speed,plan_downgrade_options,dev
+Is it OK to move someone to a smaller package rather than lose them?,plan_downgrade_options,test
+How do I convince people who can walk away at any time to commit for longer?,annual_contract_offers,dev
+What perk should I mention first when asking someone to sign for twelve months?,annual_contract_offers,test
+When should I get in touch with someone whose agreement is about to run out?,contract_renewal_reminders,dev
+A customer's fixed term finishes next month and a rival is courting them,contract_renewal_reminders,test
+A customer under contract asks what it costs to stop early,early_termination_questions,dev
+Someone is relocating in the middle of their agreement. What can we do?,early_termination_questions,test
+What should the first phone call to a brand-new subscriber cover?,new_customer_welcome,dev
+Which follow-ups should happen in the first quarter after signing up?,new_customer_welcome,test
+A recent joiner has had the same fault twice already,first_month_escalation,dev
+Who should own the case if a newcomer's issue comes back?,first_month_escalation,test
+A fiber customer says their downloads crawl at night,fiber_speed_complaints,dev
+How do I test the line while the caller waits?,fiber_speed_complaints,test
+A customer lost their connection for three days. What compensation applies?,fiber_outage_credits,dev
+How soon after a network fault should an engineer be scheduled?,fiber_outage_credits,test
+Wifi is poor in the back bedroom. Could it be the equipment at home?,router_and_wifi_help,dev
+How do I tell a customer their home network might be the cause without blaming them?,router_and_wifi_help,test
+Which free helpline can I offer people who feel stuck when devices fail?,tech_support_trials,dev
+May I keep charging after the free support period without asking?,tech_support_trials,test
+A customer got a scam text and their computer is behaving oddly,online_security_offers,dev
+Which protection against harmful websites can I give for free for three months?,online_security_offers,test
+What coverage exists if a customer's modem breaks?,device_protection_offers,dev
+What should I tell a customer is excluded from the equipment cover?,device_protection_offers,test
+A customer pays for dozens of channels but only watches two shows,streaming_package_complaints,dev
+Can someone pause their TV package for a while instead of cancelling?,streaming_package_complaints,test
+How should I handle a family account where someone has moved out?,extra_lines_and_family_plans,dev
+When is a discount available for households with several mobiles?,extra_lines_and_family_plans,test
+An elderly customer with only a landline is being tempted by a cheaper rival,phone_only_customers,dev
+Should I try to sell broadband to someone who has already said no?,phone_only_customers,test
+How do I suggest direct debit to someone who often pays late?,autopay_payment_methods,dev
+A customer distrusts automatic withdrawals. What can I offer instead?,autopay_payment_methods,test
+A customer was charged twice this month,late_fees_and_billing_errors,dev
+When can I waive a penalty for paying late?,late_fees_and_billing_errors,test
+"A customer wants printed statements, not emailed ones",paperless_billing_choices,dev
+A customer on e-billing keeps missing invoices. What can I check?,paperless_billing_choices,test
+Which way of talking works best with someone who is not comfortable with technology?,senior_support,dev
+An older customer needs devices set up. What can we offer?,senior_support,test
+What gesture shows appreciation to customers who have stayed more than five years?,long_tenure_rewards,dev
+A customer of ten years says they are leaving. What is the first step?,long_tenure_rewards,test
+Is it allowed to phone a customer every day about their account?,contact_frequency_rules,dev
+What times of day are off-limits for calls?,contact_frequency_rules,test
+What do I say first when someone rings to end their service?,cancellation_call_script,dev
+How many offers is too many when a customer is leaving?,cancellation_call_script,test

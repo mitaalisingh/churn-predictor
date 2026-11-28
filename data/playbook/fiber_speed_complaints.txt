@@ -1,0 +1,7 @@
+Slow speed complaints on fiber plans
+
+Customers on fiber optic plans pay more than other customers and expect fast, steady service. A complaint about slow speeds is an early warning that they might switch to a rival.
+
+Start with a remote line test while the customer is on the phone. Ask when the slowness happens: all day, only in the evening, or only on one device. Evening slowness often comes from many devices sharing the home network, not from the line itself.
+
+If the line test is clean, guide the customer through restarting the router and moving closer to it. If the line test shows a fault, book a technician visit. Whatever the result, tell the customer what you found in simple words and agree when you will call back.
