@@ -284,12 +284,13 @@ class Assistant:
 
     # --- one recommended action for one reason --------------------------------
 
-    def suggest_action(self, factor, group):
+    def suggest_action(self, factor, group, try_llm=True):
         """One short action for one reason, from one playbook search (not one per customer).
 
         Gemini sees only the retrieved passages. If it fails, cites something that
         was not retrieved, cites nothing, or is switched off, the answer is a quote
-        from the best passage and is marked as a fallback.
+        from the best passage and is marked as a fallback. try_llm=False skips Gemini
+        (the page uses it after Gemini has just failed, so it does not wait again).
         """
         start = time.perf_counter()
         outcome = self.dispatcher.call("search_playbook", {"query": f"{factor}. Which retention action helps?"})
@@ -305,7 +306,9 @@ class Assistant:
             result.update(action=NO_GUIDANCE, mode="no_guidance")
             return result
 
-        if self.use_llm:
+        if self.use_llm and not try_llm:
+            result["fallback_reason"] = "Gemini was not tried: it just failed on the previous action (use the button to try again)"
+        elif self.use_llm:
             passages = "\n\n".join(f"[{hit['document']}]\n{hit['passage']}" for hit in hits)
             message = f"Group: {group}\nReason to act on: {factor}\n\nPlaybook passages:\n{passages}"
             try:

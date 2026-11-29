@@ -84,18 +84,19 @@ def clickable_bars(summary, show_rate, overall, key):
     x = alt.X("value:Q", title="Churn rate" if show_rate else "Customers",
               axis=alt.Axis(format="%" if show_rate else ",d"),
               scale=alt.Scale(domain=[0, max(float(data["value"].max()) * 1.4, 0.01)]))
-    y = alt.Y("group:N", sort=order, title=None)
+    y = alt.Y("group:N", sort=order, title=None, scale=alt.Scale(paddingInner=0.3),
+              axis=alt.Axis(labelOverlap=False, labelLimit=320, labelFontSize=13))
     bars = (alt.Chart(data).mark_bar(color=BAR_COLOR, cursor="pointer")
             .encode(y=y, x=x, opacity=alt.condition(pick, alt.value(1.0), alt.value(0.85)),
                     tooltip=["group", "customers", "label"])
             .add_params(pick))
-    text = alt.Chart(data).mark_text(align="left", dx=5, color="#d8d8d8").encode(y=y, x="value:Q", text="label:N")
+    text = alt.Chart(data).mark_text(align="left", dx=5, color="#d8d8d8", fontSize=13).encode(y=y, x="value:Q", text="label:N")
     layers = [bars, text]
     if show_rate and overall is not None:
         rule = (alt.Chart(pd.DataFrame({"overall": [overall]}))
                 .mark_rule(strokeDash=[6, 4], color=LINE_COLOR, strokeWidth=2).encode(x="overall:Q"))
         layers.append(rule)
-    chart = alt.layer(*layers).properties(height=max(110, 44 * len(data)))
+    chart = alt.layer(*layers).properties(height=max(150, 62 * len(data)))
     event = st.altair_chart(chart, key=key, on_select="rerun", selection_mode="pick", width="stretch")
     chosen = event.selection.get("pick", []) if event is not None else []
     return chosen[0]["group"] if chosen else None
@@ -193,7 +194,8 @@ def load_dataset(bundle):
         return None
 
     table = normalize(raw)
-    problems = check_file(bundle, table)
+    is_upload = uploaded is not None
+    problems = check_file(bundle, table) if is_upload else []
     if problems:
         st.error("This file cannot be used:\n\n" + "\n".join(f"- {p}" for p in problems))
         return None
@@ -205,7 +207,7 @@ def load_dataset(bundle):
             known_ids = st.session_state["test_training_ids"]
         else:
             known_ids = training_ids(bundled) if bundled is not None else None
-        st.session_state["dataset"] = build_frame(table, bundle, known_ids)
+        st.session_state["dataset"] = build_frame(table, bundle, known_ids, validate=is_upload)
         st.session_state["dataset_key"] = key
         st.session_state.update(path=[], at_why=False)
         st.session_state["generation"] += 1
@@ -350,13 +352,17 @@ def level_3(data, universe, path, dispatcher, client, use_llm):
         assistant = Assistant(dispatcher, client=client, use_llm=use_llm)
         cache = st.session_state["actions"]
         unseen_flag = bool(st.session_state.get("unseen"))
+        gemini_failed = False   # once Gemini fails, do not wait for it again on the next reasons
         for number, row in enumerate(counts.head(ACTIONS_SHOWN).itertuples(), start=1):
             key = (group_name + ("|unseen" if unseen_flag else ""), row.factor, use_llm)
             st.markdown(f"**{number}. {row.factor}** (reaches {row.customers:,} customers)")
             if key not in cache:
                 with st.spinner("Writing a recommended action..."):
-                    cache.get_or_create(key, lambda: assistant.suggest_action(row.factor, group_name))
+                    cache.get_or_create(key, lambda: assistant.suggest_action(row.factor, group_name, try_llm=not gemini_failed))
             action = cache.get(key)
+            reason = action["fallback_reason"] or ""
+            if reason.startswith(("API busy", "API error")):
+                gemini_failed = True
             if action["mode"] == "fallback":
                 st.warning(f"fallback: {action['fallback_reason']}")
             elif action["mode"] == "no_guidance":

@@ -161,3 +161,10 @@ def test_without_tools_the_request_offers_none_and_with_tools_it_offers_them():
 
 def test_the_timeout_is_a_minute_in_milliseconds():
     assert assistant_module.REQUEST_TIMEOUT_MS == 60_000
+
+
+def test_try_llm_false_skips_the_model_and_says_why(bundle):
+    bot, client, _ = make(bundle, [])
+    result = bot.suggest_action("x", "g", try_llm=False)
+    assert result["mode"] == "fallback" and "not tried" in result["fallback_reason"]
+    assert client.calls == [] and result["cited_documents"] == ["price_complaints"]

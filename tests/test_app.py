@@ -38,6 +38,21 @@ class CountingClient:
         return LLMReply(text="Review the charges [price_complaints].", usage={"total": 5})
 
 
+class ServerError(Exception):
+    code = 500
+
+
+class FailingClient:
+    """Every call fails with a server error (not retried, so the test does not wait)."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def generate(self, history, system_prompt, declarations):
+        self.calls += 1
+        raise ServerError()
+
+
 @pytest.fixture(scope="module")
 def app_data():
     """300 made-up customers and a small model trained on them."""
@@ -257,3 +272,17 @@ def test_the_overview_does_not_call_the_model_again_for_the_same_group_and_reaso
     app.button(key="crumb_1").click().run()                    # up to level 2 and down again
     button(app, "No further split").click().run()
     assert client.calls == first                               # the cache stopped any new call
+
+
+def test_after_the_model_fails_once_the_other_actions_do_not_wait_for_it_again(app_data):
+    client = FailingClient()
+    app = make_app(app_data, client).run()
+    button(app, "Month-to-month (").click().run()
+    button(app, "No further split").click().run()
+    assert not app.exception
+    assert client.calls == 1                                   # only the first action tried the model
+    fallbacks = [w.value for w in app.warning if w.value.startswith("fallback")]
+    assert len(fallbacks) >= 2
+    assert "API error: ServerError" in fallbacks[0]
+    assert all("not tried" in f for f in fallbacks[1:])
+    assert any(b.label == "Try the language model again" for b in app.button)

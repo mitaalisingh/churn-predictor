@@ -227,7 +227,7 @@ def test_build_frame_scores_everyone_and_explains_in_plain_words(model_and_raw):
     assert all(len(texts) <= 3 for texts in frame["factor_texts"])
     sentences = {t for texts in frame["factor_texts"] for t in texts}
     assert any(t.startswith("Contract is") for t in sentences)
-    assert all((" is " in t) for t in sentences)
+    assert all((" is " in t or " are " in t) for t in sentences)
 
 
 def test_without_a_churn_column_everyone_is_still_here_and_without_ids_seen_is_unknown(model_and_raw):
@@ -259,3 +259,23 @@ def test_pretty_names():
     assert pretty("TechSupport") == "Tech support"
     assert pretty("StreamingTV") == "Streaming TV"
     assert pretty("tenure") == "Tenure"
+
+
+def test_an_out_of_range_value_stops_an_upload_but_not_the_bundled_file(model_and_raw):
+    bundle, raw = model_and_raw
+    odd = raw.copy()
+    odd.loc[0, "MonthlyCharges"] = 5.0   # below the range the model was trained on
+    with pytest.raises(ValueError, match="MonthlyCharges"):
+        build_frame(normalize(odd), bundle)                       # an upload: checked
+    data = build_frame(normalize(odd), bundle, validate=False)    # the bundled file: trusted
+    assert len(data.frame) == len(odd) and data.frame["risk"].between(0, 1).all()
+
+
+def test_reasons_about_numbers_read_as_normal_sentences(model_and_raw):
+    from src.overview import factor_text
+    bundle, raw = model_and_raw
+    row = raw.drop(columns=["customerID", "Churn"]).iloc[0].to_dict()
+    means = {"tenure": 36.0, "MonthlyCharges": 65.0, "SeniorCitizen": 0.16}
+    assert factor_text(bundle, {**row, "tenure": 5}, "tenure", means) == "Tenure is below average"
+    assert factor_text(bundle, {**row, "MonthlyCharges": 100.0}, "MonthlyCharges", means) == "Monthly charges are above average"
+    assert factor_text(bundle, {**row, "SeniorCitizen": 1}, "SeniorCitizen", means) == "Senior citizen is Yes"

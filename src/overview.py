@@ -81,22 +81,31 @@ def pretty(column):
 def factor_text(bundle, row, feature_name, means):
     """A readable sentence for one risk-raising model column of one customer."""
     if feature_name in bundle["numeric_ranges"]:
+        low, high = bundle["numeric_ranges"][feature_name]
+        name = pretty(feature_name)
+        if (low, high) == (0.0, 1.0):                       # a yes/no column stored as 0 and 1
+            return f"{name} is {'Yes' if row[feature_name] == 1 else 'No'}"
         side = "below" if row[feature_name] < means[feature_name] else "above"
-        return f"{pretty(feature_name)} is {side} average"
+        verb = "are" if name.endswith("s") else "is"        # "Monthly charges are", "Tenure is"
+        return f"{name} {verb} {side} average"
     sentence = describe_factor(bundle, row, feature_name)
     column = next(c for c in bundle["categorical_values"] if feature_name.startswith(c + "_"))
     return sentence.replace(column, pretty(column), 1)
 
 
-def build_frame(raw, bundle, known_training_ids=None):
+def build_frame(raw, bundle, known_training_ids=None, validate=True):
     """Score every customer with the saved model and add the columns the page needs.
 
-    raw must already be normalized and checked (see normalize and check_file).
+    raw must already be normalized (see normalize). Uploaded files are checked
+    strictly (validate=True). The bundled Telco file is not an upload: a few of its
+    customers lie just outside the range of the training split alone, so the app
+    builds it with validate=False.
     """
     df = raw.reset_index(drop=True).copy()
-    problems = check_file(bundle, df)
-    if problems:
-        raise ValueError("; ".join(problems))
+    if validate:
+        problems = check_file(bundle, df)
+        if problems:
+            raise ValueError("; ".join(problems))
 
     has_churn = TARGET in df.columns
     df["ID"] = df[ID_COLUMN].astype(str) if ID_COLUMN in df.columns else df.index.astype(str)
