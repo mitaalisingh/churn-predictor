@@ -54,6 +54,65 @@ cp .env.example .env             # then edit .env by hand
 python -m src.train
 ```
 
+## Churn model results
+
+<!-- results:start -->
+The split is a stratified random 60/20/20 split (4225 / 1409 / 1409 rows), because the dataset has no date column, so a time-based split was not possible. 26.5% of customers churned.
+
+**Model comparison** (PR-AUC; cross-validation is 5-fold on the training split):
+
+| Model | Validation PR-AUC | Cross-validation PR-AUC (mean ± std) |
+|---|---|---|
+| Majority class | 0.265 | 0.265 ± 0.000 |
+| Logistic regression | 0.678 | 0.663 ± 0.044 |
+| Decision tree (depth 5) | 0.624 | 0.597 ± 0.032 |
+| Random forest | 0.669 | 0.662 ± 0.027 |
+| LightGBM | 0.679 | 0.659 ± 0.024 |
+
+**Test set** (scored once; threshold chosen on validation for best F1; chosen model: LightGBM):
+
+| Model | Threshold | Precision | Recall | F1 | PR-AUC | TN | FP | FN | TP |
+|---|---|---|---|---|---|---|---|---|---|
+| Majority class | 0.5 | 0.000 | 0.000 | 0.000 | 0.265 | 1035 | 0 | 374 | 0 |
+| Logistic regression | 0.42 | 0.578 | 0.647 | 0.610 | 0.622 | 858 | 177 | 132 | 242 |
+| LightGBM | 0.34 | 0.531 | 0.671 | 0.593 | 0.611 | 813 | 222 | 123 | 251 |
+
+**Leakage check: each column on its own** (a depth-3 tree that sees one column only, PR-AUC on validation; a value above 0.8 would be a warning sign, and a model with no skill scores about 0.27):
+
+| Column | PR-AUC alone | Column | PR-AUC alone |
+|---|---|---|---|
+| tenure | 0.476 | StreamingMovies | 0.333 |
+| Contract | 0.423 | StreamingTV | 0.323 |
+| TotalCharges | 0.415 | PaperlessBilling | 0.320 |
+| PaymentMethod | 0.404 | Partner | 0.309 |
+| OnlineSecurity | 0.387 | SeniorCitizen | 0.303 |
+| TechSupport | 0.385 | Dependents | 0.300 |
+| InternetService | 0.377 | MultipleLines | 0.268 |
+| OnlineBackup | 0.369 | PhoneService | 0.261 |
+| DeviceProtection | 0.364 | gender | 0.261 |
+| MonthlyCharges | 0.354 |  |  |
+<!-- results:end -->
+
+All numbers above are read from `reports/metrics.json`, which `python -m src.make_report` writes (and `python -m src.make_report --readme` copies into these tables). Accuracy is not a good yardstick here: always predicting "no churn" gets 73.5% accuracy on the test split but finds no churners.
+
+**Which model.** Logistic regression, the random forest and LightGBM are within about 0.004 PR-AUC of each other in cross-validation, which is smaller than the fold-to-fold spread, so none is clearly best. LightGBM was chosen before the test split was looked at, mainly because SHAP explanations work directly with it; logistic regression is simpler and scores about the same. On the test split logistic regression is nominally a little ahead (PR-AUC 0.622 against 0.611). I have not checked whether that gap is real, and I did not switch models after seeing test scores.
+
+![Decision tree train vs validation PR-AUC by depth](reports/figures/overfitting.png)
+
+A decision tree allowed to grow to depth 20 scores a perfect 1.0 PR-AUC on the training split but only about 0.39 on validation. Validation is best at depth 5, so the final tree is limited to that depth.
+
+![SHAP summary for the LightGBM model](reports/figures/shap_summary.png)
+
+SHAP shows how much each column moved the churn score for each validation customer. Month-to-month contracts, short tenure, high monthly charges, no online security and no tech support push the score up, and a two-year contract pushes it down. These are patterns the model uses, not proof of what causes customers to leave.
+
+**Leakage review (per column).** Leakage means a column that gives away the answer, or is only known after the customer has left.
+- `customerID` is only a label and is dropped. `Churn` is the target and is never used as an input.
+- No column predicts churn suspiciously well on its own: the strongest single column is `tenure`, well below the 0.8 warning line and below the full model.
+- `TotalCharges` is built almost entirely from `tenure` and `MonthlyCharges`, so it adds little new information. It is not a leak in itself.
+- `tenure` and `TotalCharges` for customers who already left show the time and charges up to the day they left. The data has no dates, so I cannot confirm that these values were recorded the same way for staying and leaving customers.
+- The remaining columns (demographics, phone and internet services, add-ons, contract, billing and payment method, monthly charges) describe the account and would be known when scoring a current customer. The data has no timestamps, so I cannot check when each value was recorded.
+- Because there is no date column, the split is random (stratified), not time-based, and I could not check for time-related leakage. Results on future customers may be worse than these numbers.
+
 ## Playbook search
 
 The assistant answers from a small set of retention-playbook documents. This part compares three ways of finding the right document for a question:
