@@ -191,6 +191,7 @@ class Assistant:
             "fallback_reason": reason,
             "tools_called": run.tools_called,
             "retrieved_documents": list(run.retrieved),
+            "sources": dict(run.retrieved),  # document name -> the passage the search returned
             "cited_documents": sorted(extract_citations(answer)),
             "risk": run.risk,
             "rounds": run.rounds,
