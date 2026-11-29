@@ -3,6 +3,7 @@
     streamlit run app.py
 """
 import os
+import time
 
 import altair as alt
 import pandas as pd
@@ -12,9 +13,11 @@ from dotenv import load_dotenv
 from src.assistant import Assistant, GeminiClient
 from src.data import DATA_PATH, PROJECT_ROOT, load_raw
 from src.overview import (
-    ActionCache, Step, apply_path, available_options, band_counts, breadcrumb, build_frame, check_file,
-    customer_table, describe_group, factor_counts, filter_unseen, group_stats, group_summary,
-    normalize, overall_churn_rate, rate_sentence, still_here, tiles, training_ids,
+    format_share,
+    ActionCache, Step, apply_path, available_options, band_counts, breadcrumb, build_frame,
+    customer_table, describe_group, group_stats, group_summary,
+    normalize, overall_churn_rate, rate_sentence, reason_comparison, reasons_sentence, still_here, tiles, training_ids,
+    why_and_note, with_reason,
 )
 from src.predict import load_bundle, predict_churn, validate_customer
 from src.tools import Dispatcher, PlaybookSearch
@@ -24,8 +27,8 @@ load_dotenv(PROJECT_ROOT / ".env")
 
 DEFAULT_QUESTION = "What retention actions should I consider for this customer?"
 NUMBER_DEFAULTS = {"SeniorCitizen": 0, "tenure": 12, "MonthlyCharges": 70.0, "TotalCharges": 840.0}
-ACTIONS_SHOWN = 3  # how many of the most common reasons get a recommended action
-BAR_COLOR, LINE_COLOR = "#8fb8de", "#e6b17e"
+REASONS_SHOWN = 10  # the chart shows the reasons most over-represented in the group, up to this many
+BAR_COLOR, LINE_COLOR = "#9bbd4e", "#d9d6c8"
 
 
 # --- loading ----------------------------------------------------------------------
@@ -102,11 +105,52 @@ def clickable_bars(summary, show_rate, overall, key):
     return chosen[0]["group"] if chosen else None
 
 
+def pick_option(label, options, key):
+    """Options shown as ovals to click. Clicking the chosen one again must not leave nothing chosen."""
+    chosen = st.pills(label, options, selection_mode="single", default=options[0], key=key,
+                      label_visibility="collapsed")
+    return chosen if chosen in options else options[0]
+
+
+def reason_chart(comparison, highlighted, key):
+    """Bars: share of the group's customers with each reason. Tick: the same reason's share overall.
+
+    Returns the reason the user clicked, or None.
+    """
+    data = comparison.copy()
+    data["chosen"] = data["factor"] == highlighted
+    data["label"] = [f"{format_share(a)} vs {format_share(b)}" for a, b in zip(data["share"], data["overall_share"])]
+    order = data["factor"].tolist()
+    pick = alt.selection_point(name="pick", fields=["factor"])
+    y = alt.Y("factor:N", sort=order, title=None, scale=alt.Scale(paddingInner=0.3),
+              axis=alt.Axis(labelOverlap=False, labelLimit=420, labelFontSize=13))
+    top = max(float(data["share"].max()), float(data["overall_share"].max()), 0.05) * 1.45
+    x = alt.X("share:Q", title="Share of customers still here", axis=alt.Axis(format="%"),
+              scale=alt.Scale(domain=[0, min(top, 1.0)]))
+    tooltip = [alt.Tooltip("factor:N", title="Reason"),
+               alt.Tooltip("group_text:N", title="In this group"),
+               alt.Tooltip("overall_text:N", title="All customers still here")]
+    bars = (alt.Chart(data).mark_bar(cursor="pointer")
+            .encode(y=y, x=x, tooltip=tooltip,
+                    color=alt.condition("datum.chosen", alt.value(BAR_COLOR), alt.value("#6f8a3a")))
+            .add_params(pick))
+    ticks = (alt.Chart(data).mark_tick(color=LINE_COLOR, thickness=3, size=26)
+             .encode(y=y, x="overall_share:Q", tooltip=tooltip))
+    text = (alt.Chart(data).mark_text(align="left", dx=6, color="#d8d8d8", fontSize=13)
+            .encode(y=y, x=alt.X("share:Q"), text="label:N"))
+    chart = alt.layer(bars, ticks, text).properties(height=max(150, 52 * len(data)))
+    event = st.altair_chart(chart, key=key, on_select="rerun", selection_mode="pick", width="stretch")
+    chosen = event.selection.get("pick", []) if event is not None else []
+    return chosen[0]["factor"] if chosen else None
+
+
 def go(path, at_why=False):
     """Move to another place in the drill-down and redraw."""
     st.session_state["path"] = path
     st.session_state["at_why"] = at_why
     st.session_state["generation"] += 1  # fresh chart keys, so an old click cannot fire again
+    st.session_state["reason"] = None    # a new place starts with no reason picked
+    st.session_state["scroll_top"] = True  # the new page should open at its top
     st.rerun()
 
 
@@ -180,25 +224,13 @@ def check_one_customer(dispatcher, client, use_llm):
 # --- tab 1: overview --------------------------------------------------------------
 
 def load_dataset(bundle):
-    """The data source section: bundled file or upload, checked, then scored by the saved model."""
-    st.subheader("Data")
-    uploaded = st.file_uploader("Upload a CSV with the 19 customer columns (optional)", type="csv", key="upload")
-    bundled = bundled_raw()
-
-    if uploaded is not None:
-        raw, source = pd.read_csv(uploaded), f"uploaded file ({uploaded.name})"
-    elif bundled is not None:
-        raw, source = bundled, "the bundled Telco file"
-    else:
-        st.info("The bundled Telco file is not in this copy of the project. Upload a CSV to see the overview.")
+    """The example Telco file, scored once by the saved model."""
+    raw, source = bundled_raw(), "the example Telco file"
+    if raw is None:
+        st.info("The example Telco file is not in this copy of the project.")
         return None
 
     table = normalize(raw)
-    is_upload = uploaded is not None
-    problems = check_file(bundle, table) if is_upload else []
-    if problems:
-        st.error("This file cannot be used:\n\n" + "\n".join(f"- {p}" for p in problems))
-        return None
 
     key = (source, len(table), int(pd.util.hash_pandas_object(table, index=False).sum()))
     if st.session_state.get("dataset_key") != key:   # new data: score once, start again from the top
@@ -206,16 +238,14 @@ def load_dataset(bundle):
         if "test_training_ids" in st.session_state:
             known_ids = st.session_state["test_training_ids"]
         else:
-            known_ids = training_ids(bundled) if bundled is not None else None
-        st.session_state["dataset"] = build_frame(table, bundle, known_ids, validate=is_upload)
+            known_ids = training_ids(raw)
+        st.session_state["dataset"] = build_frame(table, bundle, known_ids, validate=False)
         st.session_state["dataset_key"] = key
         st.session_state.update(path=[], at_why=False)
         st.session_state["generation"] += 1
     data = st.session_state["dataset"]
 
-    note = "Churn = Yes counts as already left, Churn = No as still here." if data.has_churn else \
-        "This file has no Churn column, so everyone counts as still here and churn rates are not shown."
-    st.caption(f"Using {source}: {len(data.frame):,} customers. {note}")
+    st.caption(f"Example file: the Telco Customer Churn dataset (telco_churn.csv), {len(data.frame):,} customers.")
     return data
 
 
@@ -258,9 +288,9 @@ def level_1(data, universe):
     share = f"{t['flagged_share']:.1%} of those still here" if t["flagged_share"] is not None else "no one still here"
     d.metric("Flagged at risk", f"{t['flagged']:,}", share, delta_arrow="off", delta_color="off")
 
-    st.subheader("Churn by group" if data.has_churn else "Customers by group")
+    st.subheader("Churned by group" if data.has_churn else "Customers by group")
     options = available_options(universe)
-    option = st.selectbox("Group by", options, key="group_by")
+    option = pick_option("Group by", options, "group_by")
     summary = group_summary(universe, option, data.has_churn)
     overall = overall_churn_rate(universe) if data.has_churn else None
     if not data.has_churn:
@@ -314,7 +344,7 @@ def level_2(data, universe, path, dispatcher):
     if not options or selected.empty:
         st.caption("There is nothing left to split by.")
     else:
-        option = st.selectbox("Split further by", options, key="split_by", label_visibility="collapsed")
+        option = pick_option("Split further by", options, "split_by")
         summary = group_summary(selected, option, show_rate)
         overall = overall_churn_rate(universe) if show_rate else None
         clicked = clickable_bars(summary, show_rate, overall, key=f"split_{gen}_{option}")
@@ -328,64 +358,93 @@ def level_2(data, universe, path, dispatcher):
         go(path, at_why=True)
 
 
+def action_panel(row, group_name, dispatcher, client, use_llm):
+    """The action for one clicked reason. The playbook is searched and Gemini asked only now, once per (group, reason)."""
+    cache = st.session_state["actions"]
+    key = (group_name, row.factor, use_llm)
+    st.markdown(f"**{row.factor}** (reaches {row.customers:,} customers in this group)")
+    if key not in cache:
+        with st.spinner("Writing a recommended action..."):
+            assistant = Assistant(dispatcher, client=client, use_llm=use_llm)
+            cache.get_or_create(key, lambda: assistant.suggest_action(row.factor, group_name))
+    action = cache.get(key)
+    if action["mode"] == "fallback":
+        st.warning(f"fallback: {action['fallback_reason']}")
+    elif action["mode"] == "no_guidance":
+        st.info("No matching playbook guidance.")
+    st.write(action["action"])
+    if action["mode"] == "llm":
+        for document in action["cited_documents"]:
+            with st.expander(f"Source: {document}"):
+                st.write(action["sources"].get(document, "(passage not available)"))
+    if action["mode"] == "fallback" and client is not None and use_llm:
+        if st.button("Try the language model again", key=f"retry_{st.session_state['generation']}"):
+            cache.discard(key)
+            st.rerun()
+
+
 def level_3(data, universe, path, dispatcher, client, use_llm):
     selected = apply_path(universe, path)
     here = still_here(selected)
     group_name = " > ".join(breadcrumb(path))
     st.write(f"**{len(selected):,} customers** in this group, **{len(here):,}** of them still here.")
 
-    # WHY
+    # WHY: a chart of the reasons, the group against everyone still here
     st.subheader("Why")
-    counts = factor_counts(here)
-    if counts.empty:
-        st.write("No reasons to show: none of the customers still here has a risk-raising reason.")
+    comparison = reason_comparison(here, still_here(universe), path)
+    reason = st.session_state.get("reason")
+    if comparison.empty:
+        _, note = why_and_note(here, path)
+        st.write(note)
+        reason = None
     else:
-        for row in counts.itertuples():
-            st.write(f"- {row.factor}: {row.customers:,} of {row.group_size:,} ({row.share:.0%})")
+        st.write(reasons_sentence(comparison, path))
+        shown = comparison.head(REASONS_SHOWN)
+        nonce = st.session_state.setdefault("reason_nonce", 0)
+        clicked = reason_chart(shown, reason or shown["factor"].iloc[0],
+                               key=f"reasons_{st.session_state['generation']}_{nonce}")
+        if clicked and clicked != reason:
+            st.session_state["reason"] = clicked
+            st.rerun()      # draw again so the chosen bar is the highlighted one
+        extra = f" Showing the {REASONS_SHOWN} reasons most over-represented in this group." if len(comparison) > REASONS_SHOWN else ""
+        st.caption("Bars: share of this group's customers with the reason. Light tick: share among all customers still here. "
+                   "Click a bar to see what to do about it." + extra)
+        # the same choice for the keyboard
+        columns = st.columns(3)
+        for i, r in enumerate(shown.itertuples()):
+            if columns[i % 3].button(r.factor, key=f"reason_{i}_{st.session_state['generation']}", width="stretch"):
+                st.session_state["reason"] = r.factor
+                st.session_state["reason_nonce"] = nonce + 1   # a fresh chart, so its old click is forgotten
+                st.rerun()
     st.caption("These are patterns the model links to leaving, not proven causes.")
 
-    # WHAT TO DO
+    # WHAT TO DO: only for the reason the user picked
     st.subheader("What to do")
-    if counts.empty:
-        st.write("No actions to suggest.")
+    row = None
+    if reason is not None and not comparison.empty:
+        match = comparison[comparison["factor"] == reason]
+        row = next(match.itertuples(), None)
+    if row is None:
+        st.write("Click a bar to see what to do about it." if not comparison.empty else "No actions to suggest.")
     else:
-        assistant = Assistant(dispatcher, client=client, use_llm=use_llm)
-        cache = st.session_state["actions"]
-        unseen_flag = bool(st.session_state.get("unseen"))
-        gemini_failed = False   # once Gemini fails, do not wait for it again on the next reasons
-        for number, row in enumerate(counts.head(ACTIONS_SHOWN).itertuples(), start=1):
-            key = (group_name + ("|unseen" if unseen_flag else ""), row.factor, use_llm)
-            st.markdown(f"**{number}. {row.factor}** (reaches {row.customers:,} customers)")
-            if key not in cache:
-                with st.spinner("Writing a recommended action..."):
-                    cache.get_or_create(key, lambda: assistant.suggest_action(row.factor, group_name, try_llm=not gemini_failed))
-            action = cache.get(key)
-            reason = action["fallback_reason"] or ""
-            if reason.startswith(("API busy", "API error")):
-                gemini_failed = True
-            if action["mode"] == "fallback":
-                st.warning(f"fallback: {action['fallback_reason']}")
-            elif action["mode"] == "no_guidance":
-                st.info("No matching playbook guidance.")
-            st.write(action["action"])
-            if action["mode"] == "llm":
-                for document in action["cited_documents"]:
-                    with st.expander(f"Source: {document}"):
-                        st.write(action["sources"].get(document, "(passage not available)"))
-            if action["mode"] == "fallback" and client is not None and use_llm:
-                if st.button("Try the language model again", key=f"retry_{number}_{st.session_state['generation']}"):
-                    cache.discard(key)
-                    st.rerun()
+        action_panel(row, group_name, dispatcher, client, use_llm)
 
-    # The customers
+    # The customers, filtered to the picked reason
     st.subheader("Customers in this group")
+    shown_customers = with_reason(selected, row.factor) if row is not None else selected
     include_left = False
     if data.has_churn:
         include_left = st.checkbox("Include customers who already left", key="include_left")
-    table = customer_table(selected, include_left)
+    table = customer_table(shown_customers, include_left)
+    if row is not None:
+        st.caption(f"Only customers with the reason: {row.factor}.")
+        if st.button("Show everyone in the group", key="show_everyone"):
+            st.session_state["reason"] = None
+            st.session_state["reason_nonce"] = st.session_state.get("reason_nonce", 0) + 1
+            st.rerun()
     st.caption(f"{len(table):,} customers, riskiest first. Select a row to see what the system did for that customer.")
     event = st.dataframe(table, hide_index=True, on_select="rerun", selection_mode="single-row",
-                         key=f"table_{st.session_state['generation']}_{include_left}", width="stretch")
+                         key=f"table_{st.session_state['generation']}_{include_left}_{reason}", width="stretch")
     st.download_button("Download as CSV", table.to_csv(index=False), file_name="customers.csv", mime="text/csv", key="download")
 
     rows = event.selection.rows if event is not None else []
@@ -422,17 +481,14 @@ def overview_tab(dispatcher, client, use_llm):
     if data is None:
         return
 
-    unseen = st.toggle("Only customers the model has not seen", key="unseen", disabled=not data.can_tell_seen)
-    st.caption("The model learned from the training customers, so its flags on those are flattering; "
-               "this keeps only customers it never saw."
-               + ("" if data.can_tell_seen else " I cannot tell which customers it saw in this file, so the switch is off."))
-    universe = filter_unseen(data.frame) if unseen and data.can_tell_seen else data.frame
+    universe = data.frame
     if universe.empty:
         st.warning("No customers to show with these settings.")
         return
 
     path, at_why = st.session_state["path"], st.session_state["at_why"]
-    breadcrumb_bar(path, at_why)
+    if path:   # the first level has nowhere to go back to, so no breadcrumb there
+        breadcrumb_bar(path, at_why)
     if not path:
         level_1(data, universe)
     elif not at_why:
@@ -443,13 +499,22 @@ def overview_tab(dispatcher, client, use_llm):
 
 # --- page -------------------------------------------------------------------------
 
-st.set_page_config(page_title="Churn risk assistant", layout="wide")
-st.title("Customer churn risk assistant")
-st.caption("For the retention team. The playbook documents are synthetic examples.")
+st.set_page_config(page_title="Churn risk assistant", layout="wide", initial_sidebar_state="collapsed")
 
 if "test_dispatcher" not in st.session_state and not MODEL_PATH.exists():
     st.error("The churn model has not been trained yet. Run `python -m src.train` in the terminal, then reload this page.")
     st.stop()
+
+# First visit: show only the title while the models load, then show the whole page.
+if "test_dispatcher" not in st.session_state and not st.session_state.get("intro_done"):
+    st.markdown("<div style='height:35vh'></div>", unsafe_allow_html=True)
+    st.markdown("<h1 style='text-align:center'>Customer churn risk assistant</h1>", unsafe_allow_html=True)
+    load_real_components()
+    time.sleep(1.5)
+    st.session_state["intro_done"] = True
+    st.rerun()
+
+st.title("Customer churn risk assistant")
 
 for name, default in (("path", []), ("at_why", False), ("generation", 0)):
     st.session_state.setdefault(name, default)
@@ -457,22 +522,16 @@ st.session_state.setdefault("actions", ActionCache())
 st.session_state.setdefault("panel_cache", ActionCache())
 
 dispatcher, client = get_components()
-has_key = client is not None
-
-with st.sidebar:
-    st.header("Settings")
-    use_llm = st.toggle(
-        "Use the language model (Gemini)",
-        value=has_key,
-        disabled=not has_key,
-        key="use_llm",
-        help="Needs GEMINI_API_KEY in the local .env file.",
-    )
-    if not has_key:
-        st.info("No Gemini key found, so answers are quoted straight from the playbook.")
+use_llm = client is not None   # Gemini is used whenever a key is in the local .env file
 
 overview, single = st.tabs(["Overview", "Check one customer"])
 with overview:
     overview_tab(dispatcher, client, use_llm)
 with single:
     check_one_customer(dispatcher, client, use_llm)
+
+if st.session_state.pop("scroll_top", False):
+    # After a click that opens a new place, bring the page back to its top.
+    st.html(f"<script>/* {st.session_state['generation']} */ setTimeout(() => "
+            "document.querySelector('[data-testid=stMain]').scrollTo(0, 0), 60);</script>",
+            unsafe_allow_javascript=True)

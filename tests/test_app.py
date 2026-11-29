@@ -113,11 +113,9 @@ def test_the_form_has_one_input_per_model_column(app_data):
     assert sorted(fields) == sorted(app_data[1]["feature_columns"])
 
 
-def test_without_a_key_the_switch_is_off_and_disabled_and_the_answer_is_flagged_fallback(app_data):
+def test_without_a_key_there_is_no_sidebar_and_the_answer_is_flagged_fallback(app_data):
     app = make_app(app_data).run()
-    switch = app.sidebar.toggle(key="use_llm")
-    assert switch.value is False and switch.proto.disabled is True
-    assert any("No Gemini key" in info.value for info in app.sidebar.info)
+    assert len(app.sidebar) == 0
 
     app.button(key="check_customer").click().run()
     assert not app.exception
@@ -126,28 +124,18 @@ def test_without_a_key_the_switch_is_off_and_disabled_and_the_answer_is_flagged_
     assert metric(app, "Risk level").value in ("HIGH", "LOW")
 
 
-def test_with_a_client_the_switch_is_on_and_the_answer_cites_its_sources(app_data):
+def test_with_a_client_the_answer_cites_its_sources(app_data):
     script = [
         LLMReply(tool_calls=[ToolCall("search_playbook", {"query": "bill"}, id="1")]),
         LLMReply(text="Check the charges [price_complaints].", usage={"total": 12}),
     ]
     app = make_app(app_data, ScriptedClient(script)).run()
-    switch = app.sidebar.toggle(key="use_llm")
-    assert switch.value is True and switch.proto.disabled is False
 
     app.button(key="check_customer").click().run()
     assert not app.exception
     assert not [w for w in app.warning if "fallback" in w.value]          # no fallback flag
     assert "Check the charges [price_complaints]." in page_text(app)
     assert "price_complaints" in [e.label for e in app.expander]
-
-
-def test_turning_the_switch_off_falls_back_even_when_a_client_exists(app_data):
-    app = make_app(app_data, ScriptedClient([])).run()
-    app.sidebar.toggle(key="use_llm").set_value(False).run()
-    app.button(key="check_customer").click().run()
-    assert not app.exception
-    assert any("fallback" in warning.value for warning in app.warning)
 
 
 def test_the_api_key_is_never_shown(app_data, monkeypatch):
@@ -174,9 +162,9 @@ def test_the_tiles_match_numbers_worked_out_straight_from_the_data_and_the_model
 
 def test_group_by_offers_only_the_options_the_data_supports_and_a_sentence_compares_with_overall(app_data):
     app = make_app(app_data).run()
-    assert app.selectbox(key="group_by").options == ["Contract", "Tenure group", "Monthly charge band"]
+    assert app.pills(key="group_by").options == ["Contract", "Tenure group", "Monthly charge band"]
     assert "Compared with the overall churn rate of" in page_text(app)
-    app.selectbox(key="group_by").set_value("Tenure group").run()
+    app.pills(key="group_by").set_value("Tenure group").run()
     assert not app.exception
     assert any(b.label.startswith("Under 12 months (") for b in app.button)
 
@@ -208,18 +196,18 @@ def test_drilling_down_shows_the_group_then_why_and_what_to_do_and_the_breadcrum
     assert not app.exception
     text = page_text(app)
     assert "Why" in text and "What to do" in text and "not proven causes" in text
-    assert "fallback" in text                                             # no client here, so actions are quoted
+    assert "Click a bar to see what to do about it" in text               # nothing is generated until a click
     assert "Customers in this group" in text
 
     app.button(key="crumb_0").click().run()                               # back to the top
-    assert crumbs(app) == ["All customers"]
+    assert crumbs(app) == []                                              # no breadcrumb at the top
     assert metric(app, "Total customers").value == f"{len(raw):,}"
 
 
 def test_picking_a_sub_group_goes_to_level_3_and_the_breadcrumb_lists_both_steps(app_data):
     app = make_app(app_data).run()
     button(app, "Month-to-month (").click().run()
-    app.selectbox(key="split_by").set_value("Tenure group").run()
+    app.pills(key="split_by").set_value("Tenure group").run()
     button(app, "Under 12 months (").click().run()
     assert not app.exception
     assert crumbs(app) == ["All customers", "Month-to-month", "Under 12 months"]
@@ -243,46 +231,65 @@ def test_a_risk_band_group_has_no_churn_rate_because_everyone_in_it_is_still_her
     assert metric(app, "Churn rate").value == "not applicable"
 
 
-def test_the_unseen_switch_keeps_only_customers_outside_the_training_split(app_data):
-    raw, _ = app_data
-    app = make_app(app_data, trained_on=100).run()
-    assert app.toggle(key="unseen").proto.disabled is False
-    assert "flattering" in page_text(app)
-    app.toggle(key="unseen").set_value(True).run()
-    assert not app.exception
-    assert metric(app, "Total customers").value == f"{len(raw) - 100:,}"
+def reason_buttons(app):
+    """The keyboard buttons under the reasons chart (they do the same as clicking a bar)."""
+    return [b for b in app.button if b.key and b.key.startswith("reason_")]
 
 
-def test_the_unseen_switch_is_off_when_it_cannot_tell_which_customers_the_model_saw(app_data):
-    raw = app_data[0].drop(columns=["customerID"])
-    app = make_app(app_data, raw=raw).run()
-    assert app.toggle(key="unseen").proto.disabled is True
-    assert "cannot tell which customers it saw" in page_text(app)
+def open_level_3(app):
+    button(app, "Month-to-month (").click().run()
+    button(app, "No further split").click().run()
 
 
-def test_the_overview_does_not_call_the_model_again_for_the_same_group_and_reason(app_data):
+def test_no_model_call_until_a_reason_is_clicked_then_one_call_per_group_and_reason(app_data):
     client = CountingClient()
     app = make_app(app_data, client).run()
-    button(app, "Month-to-month (").click().run()
-    button(app, "No further split").click().run()
-    first = client.calls
-    assert 1 <= first <= 3                                     # one call per recommended action, at most 3
+    open_level_3(app)
+    assert client.calls == 0                                   # level 3 itself asks nothing
+    assert len(reason_buttons(app)) >= 2
+
+    reason_buttons(app)[0].click().run()
+    assert client.calls == 1
+    reason_buttons(app)[0].click().run()                       # the same reason again
+    assert client.calls == 1                                   # the cache stopped a new call
+    reason_buttons(app)[1].click().run()                       # a different reason
+    assert client.calls == 2
+    reason_buttons(app)[0].click().run()                       # back to the first
+    assert client.calls == 2
     assert not [w for w in app.warning if "fallback" in w.value]
-
-    app.button(key="crumb_1").click().run()                    # up to level 2 and down again
-    button(app, "No further split").click().run()
-    assert client.calls == first                               # the cache stopped any new call
+    assert "reaches" in page_text(app)                         # how many customers the action reaches
 
 
-def test_after_the_model_fails_once_the_other_actions_do_not_wait_for_it_again(app_data):
+def test_clicking_a_reason_filters_the_table_and_show_everyone_undoes_it(app_data):
+    app = make_app(app_data).run()
+    open_level_3(app)
+    everyone = len(app.dataframe[-1].value)
+    reason = reason_buttons(app)[0].label
+    reason_buttons(app)[0].click().run()
+    filtered = app.dataframe[-1].value
+    assert 0 < len(filtered) <= everyone
+    assert all(reason in text.split("; ") for text in filtered["Top reasons"])
+    app.button(key="show_everyone").click().run()
+    assert len(app.dataframe[-1].value) == everyone
+    assert not any(b.key == "show_everyone" for b in app.button)
+
+
+def test_the_defining_factor_never_appears_in_why_or_what_to_do(app_data):
+    app = make_app(app_data).run()
+    open_level_3(app)
+    assert not any(b.label.startswith("Contract") for b in reason_buttons(app))
+    reason_buttons(app)[0].click().run()
+    middle = page_text(app).split("What to do", 1)[1].split("Customers in this group", 1)[0]
+    assert "Contract is" not in middle
+
+
+def test_when_the_model_fails_the_reason_is_labelled_fallback_and_can_be_retried(app_data):
     client = FailingClient()
     app = make_app(app_data, client).run()
-    button(app, "Month-to-month (").click().run()
-    button(app, "No further split").click().run()
+    open_level_3(app)
+    reason_buttons(app)[0].click().run()
     assert not app.exception
-    assert client.calls == 1                                   # only the first action tried the model
+    assert client.calls == 1
     fallbacks = [w.value for w in app.warning if w.value.startswith("fallback")]
-    assert len(fallbacks) >= 2
-    assert "API error: ServerError" in fallbacks[0]
-    assert all("not tried" in f for f in fallbacks[1:])
+    assert len(fallbacks) == 1 and "API error: ServerError" in fallbacks[0]
     assert any(b.label == "Try the language model again" for b in app.button)
