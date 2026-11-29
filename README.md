@@ -9,7 +9,7 @@ A retention agent fills in one customer's details, sees the risk level with the 
 1. **Churn model.** A LightGBM classifier on the Telco Customer Churn dataset (7,043 customers, about 27% churn). It was compared with a majority-class baseline, logistic regression, a decision tree and a random forest, using precision, recall, F1 and PR-AUC (accuracy is misleading when only about a quarter of customers churn). SHAP shows what pushes the score up or down, and every column was checked for leakage.
 2. **Playbook search.** 24 synthetic playbook documents are split into chunks and searched with three methods: TF-IDF keywords, sentence embeddings, and embeddings plus a cross-encoder reranker. They are compared with recall@k on separate dev and test questions.
 3. **Assistant.** Gemini calls two tools, `predict_churn` and `search_playbook`, and answers only from what they return. Code checks the answer afterwards and falls back to quoted playbook passages if something is wrong.
-4. **Streamlit app.** A form for the 19 customer columns, the risk level with its top reasons, the assistant's answer with its sources, and a visible `fallback` flag.
+4. **Streamlit app.** Two tabs. *Overview* is a three-level drill-down over all customers: level 1 shows the totals, churn rate by group and risk bands; level 2 describes a selected group and lets you split it further; level 3 shows why those customers may leave and one recommended action per top reason. *Check one customer* is a form for the 19 customer columns that shows the risk level with its top reasons and the assistant's answer with its sources. Anything the assistant writes without Gemini carries a visible `fallback` flag.
 
 ## Status
 
@@ -18,19 +18,22 @@ All four parts are built and tested. Known limits, explained in the sections bel
 - The train, validation and test split is random, because the data has no date column.
 - The playbook documents and the search questions are synthetic and were written by the same author, so the search results are indicative only.
 - The 10 live assistant cases were run twice on the Gemini free tier and the runs were unreliable because of API errors and rate limits, so they are not a trustworthy score of the assistant.
-- Answers can be slow when the Gemini API is slow.
+- Answers can be slow when the Gemini API is slow. In the overview, the recommended actions use Gemini when it works; on the free tier they often fall back to quoted playbook passages, and each action says which it is.
+- The overview scores every customer with a model that was trained on part of the same file. Unless the "Only customers the model has not seen" switch is on, its flags on the training customers are flattering.
 
 ## Project structure
 
 ```
 churn-predictor/
-├── app.py                        Streamlit app
+├── app.py                        Streamlit app (Overview tab and Check one customer tab)
 ├── data/
 │   ├── telco_churn.csv           raw dataset (download from Kaggle; not in the repository)
 │   ├── playbook/                 24 synthetic playbook documents (.txt)
 │   ├── playbook_questions.csv    48 search questions (24 dev, 24 test)
 │   ├── playbook_offtopic.csv     10 off-topic questions
 │   └── assistant_cases.json      10 live test cases for the assistant
+├── docs/
+│   └── images/                   screenshots used in this README
 ├── models/                       saved churn model (made by src/train.py; not in the repository)
 ├── notebooks/
 │   ├── 01_exploration.ipynb      first look at the data and churn rates
@@ -49,7 +52,8 @@ churn-predictor/
 │   ├── features.py               scaling and one-hot encoding
 │   ├── metrics.py                scores and the threshold search
 │   ├── train.py                  train and save the churn model
-│   ├── predict.py                check a customer, predict, explain
+│   ├── predict.py                check a customer or a whole table, predict, explain
+│   ├── overview.py               grouping, risk bands, reason counts and the action cache for the Overview tab (no Streamlit code)
 │   ├── search.py                 chunking, TF-IDF, embeddings, reranker, recall@k
 │   ├── evaluate_search.py        compare the search methods on dev and test questions
 │   ├── tools.py                  the two assistant tools and the dispatcher
@@ -71,11 +75,45 @@ After the setup below:
 
 ```
 python -m src.train              # train and save the churn model
-streamlit run app.py             # open the app
+streamlit run app.py             # open the app (Overview tab and Check one customer tab)
 python -m pytest                 # run the tests
 ```
 
+## The app
+
+Every number on the Overview tab is worked out when the page loads, from the data and the saved model in `models/churn_model.joblib`. Nothing is typed in. The logic is in `src/overview.py`, which has no Streamlit code, so it is tested on its own.
+
+**Data.** The bundled Telco file is used by default, or you can upload a CSV. An upload is checked before use: all 19 customer columns must be present, text values must be ones the model has seen, and numbers must be inside the range seen in training. Any problems are listed on the page. (The bundled file is not range-checked, because a few of its customers fall slightly outside the range of the training split alone.) If the file has a `Churn` column, `Yes` means already left and `No` means still here. If it has no `Churn` column, everyone counts as still here, and bars show customer counts instead of churn rates.
+
+**"Only customers the model has not seen".** This keeps only customers outside the training split, using the same split as `src/train.py`. It exists because the model learned from the training customers, so its flags on them are flattering. For an uploaded file it works only when the file has customerIDs that match the Telco customers; otherwise the switch is off and says so.
+
+**Level 1: overview.** Four tiles (total customers, already left with the churn rate, still here, and flagged at risk). "Flagged" means a predicted probability at or above the saved threshold, among customers still here. A "Group by" control (contract, internet service, payment method, tenure group, monthly charge band, senior citizen, gender) draws churn rate per group with the group size beside each bar, a dashed line at the overall rate and one sentence on which groups are above or below it. A second chart shows the risk bands of customers still here: low is below half the threshold, medium is from half the threshold up to the threshold, high is at or above the threshold. Clicking a bar (or its button underneath) selects that group. The monthly charge bands are quarters of the loaded file's own bills.
+
+**Level 2: tell me more.** The selected group's size, churn rate against the overall rate, average tenure, average monthly bill, and a plain-English description of who is in it (the values it has much more often than all customers). A "Split further by" control shows sub-groups with their counts and churn rates. Clicking a sub-group, or choosing "No further split", goes to level 3. A group chosen from the risk bands contains only customers who are still here, so its churn rate is shown as not applicable.
+
+**Level 3: why, and what to do.** *Why* counts how often each reason appears among the selected customers who are still here (the top three risk-raising columns of each customer from the model), as a count and a share of the group, most common first. These are patterns the model links to leaving, not proven causes. *What to do* gives one action for each of the three most common reasons: the playbook is searched once per reason (not once per customer), and Gemini writes a short action from those passages only, with cited sources, under the same citation check as the assistant. A failure (429 or 503 is retried twice) or a bad citation gives a quoted playbook passage marked `fallback`, and after one failure the other actions skip Gemini and say so. Results are cached per group and reason, so clicking around does not ask Gemini again; a button tries it again. Below that is a table of the customers (ID, risk, top reasons), riskiest first, with a CSV download. Selecting a row opens "What the system did" for that customer: the risk, the reasons and the assistant's answer.
+
+The breadcrumb at the top (for example All customers > Month-to-month > Fiber optic) steps back up at any time.
+
 ## Screenshots
+
+### Overview tab
+
+![Overview of all customers: tiles, churn by contract and risk bands](docs/images/03-overview.jpg)
+
+*Level 1 for the bundled Telco file (7,043 customers): the four tiles, churn rate by contract with the overall rate as a dashed line, and the risk bands for customers who are still here.*
+
+![Level 2: the Month-to-month group split by internet service](docs/images/04-level2-split.jpg)
+
+*Level 2: the Month-to-month group (3,875 customers, 42.7% churn against 26.5% overall) with a description of who is in it, split by internet service.*
+
+![Level 3: why customers may leave and what to do](docs/images/05-level3-why-and-what-to-do.jpg)
+
+*Level 3 for Month-to-month customers on fiber optic (2,128 customers, 966 still here): the reasons the model links to leaving, and one recommended action per top reason. All three actions are fallbacks, not Gemini answers. The free-tier Gemini API returned a rate-limit error (429) after 2 retries on the first one, the other two were then not sent to Gemini, and each shows a playbook passage quoted directly.*
+
+### Check one customer tab
+
+The next two screenshots were taken before the Overview tab was added. The same form is now the *Check one customer* tab.
 
 ![Risk level and top reasons for a high-risk customer](docs/images/01-risk-level-and-reasons.jpg)
 
