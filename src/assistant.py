@@ -26,7 +26,20 @@ BACKOFF_SECONDS = 2   # waits 2s, then 4s
 # The Gemini free tier costs nothing, so the cost of every request is 0.0.
 COST_USD = 0.0
 
+# Without a timeout one stuck request waited for minutes (seen in the live runs).
+# A request that takes longer than this fails and is handled like any other API error.
+REQUEST_TIMEOUT_MS = 60_000
+
 REFUSAL = "I can only help with retention actions from the playbook."
+NO_GUIDANCE = "The playbook has no guidance for this reason."
+
+ACTION_SYSTEM_PROMPT = f"""You write ONE short recommended retention action (1 or 2 sentences) for a telecom retention team.
+Rules:
+1. Use only the playbook passages you are given. Never use outside knowledge.
+2. Cite the document names you used in square brackets, for example [fiber_speed_complaints]. Cite only names that appear in the passages.
+3. Do not invent policies, amounts, percentages or discounts. State a number only if it appears in a passage.
+4. Never suggest telling a customer that a model or prediction flagged them.
+5. If the passages do not help, answer only: "{NO_GUIDANCE}"."""
 
 SYSTEM_PROMPT = f"""You are an assistant for a telecom retention team. Your reader is a retention agent, not the customer.
 
@@ -74,8 +87,10 @@ class GeminiClient:
         api_key = api_key or os.getenv("GEMINI_API_KEY")
         if not api_key:
             raise RuntimeError("GEMINI_API_KEY is not set (put it in the local .env file)")
+        from google.genai import types
+
         self.model = model
-        self.client = genai.Client(api_key=api_key)
+        self.client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS))
 
     @staticmethod
     def to_contents(history):
@@ -95,15 +110,20 @@ class GeminiClient:
                 contents.append(types.Content(role="user", parts=parts))
         return contents
 
-    def generate(self, history, system_prompt, declarations):
+    @staticmethod
+    def build_config(system_prompt, declarations):
+        """Request settings. With no tool declarations the model is not offered any tools."""
         from google.genai import types
 
-        config = types.GenerateContentConfig(
+        return types.GenerateContentConfig(
             system_instruction=system_prompt,
-            tools=[types.Tool(function_declarations=declarations)],
+            tools=[types.Tool(function_declarations=declarations)] if declarations else None,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
             temperature=0.0,
         )
+
+    def generate(self, history, system_prompt, declarations):
+        config = self.build_config(system_prompt, declarations)
         response = self.client.models.generate_content(
             model=self.model, contents=self.to_contents(history), config=config
         )
@@ -135,6 +155,16 @@ def extract_citations(answer):
 def check_citations(answer, retrieved_documents):
     """Return the cited names that search_playbook did NOT return in this request."""
     return sorted(extract_citations(answer) - set(retrieved_documents))
+
+
+def _first_paragraphs(passage, limit=350):
+    """The start of a passage without its title line, cut at a sentence end if it is long."""
+    paragraphs = passage.split("\n\n")
+    body = " ".join(paragraphs[1:] if len(paragraphs) > 1 else paragraphs)
+    if len(body) <= limit:
+        return body
+    cut = body[:limit]
+    return cut[: cut.rfind(". ") + 1] if ". " in cut else cut.rstrip() + "..."
 
 
 @dataclass
@@ -224,11 +254,13 @@ class Assistant:
 
         raise LLMUnavailable(f"round limit reached ({MAX_ROUNDS} model calls) without a final answer")
 
-    def _generate_with_retries(self, history):
+    def _generate_with_retries(self, history, system_prompt=SYSTEM_PROMPT, declarations=None):
+        if declarations is None:
+            declarations = self.dispatcher.declarations
         for attempt in range(MAX_RETRIES + 1):
             try:
                 with timed("llm"):
-                    return self.client.generate(history, SYSTEM_PROMPT, self.dispatcher.declarations)
+                    return self.client.generate(history, system_prompt, declarations)
             except Exception as error:  # the SDK raises its own error classes; all are handled the same way
                 code = getattr(error, "code", None)
                 if code in RETRY_CODES and attempt < MAX_RETRIES:
@@ -249,6 +281,56 @@ class Assistant:
         if call.name == "predict_churn":
             run.risk = outcome
         return outcome
+
+    # --- one recommended action for one reason --------------------------------
+
+    def suggest_action(self, factor, group):
+        """One short action for one reason, from one playbook search (not one per customer).
+
+        Gemini sees only the retrieved passages. If it fails, cites something that
+        was not retrieved, cites nothing, or is switched off, the answer is a quote
+        from the best passage and is marked as a fallback.
+        """
+        start = time.perf_counter()
+        outcome = self.dispatcher.call("search_playbook", {"query": f"{factor}. Which retention action helps?"})
+        hits = outcome.get("result", {}).get("results", [])
+        result = {
+            "factor": factor,
+            "sources": {hit["document"]: hit["passage"] for hit in hits},
+            "mode": "fallback",
+            "fallback_reason": None,
+            "cited_documents": [],
+        }
+        if not hits:
+            result.update(action=NO_GUIDANCE, mode="no_guidance")
+            return result
+
+        if self.use_llm:
+            passages = "\n\n".join(f"[{hit['document']}]\n{hit['passage']}" for hit in hits)
+            message = f"Group: {group}\nReason to act on: {factor}\n\nPlaybook passages:\n{passages}"
+            try:
+                text = self._generate_with_retries([("user", message)], ACTION_SYSTEM_PROMPT, []).text.strip()
+                cited = extract_citations(text)
+                wrong = check_citations(text, result["sources"])
+                if not text:
+                    result["fallback_reason"] = "empty answer"
+                elif wrong:
+                    result["fallback_reason"] = f"answer cited documents the search did not return: {wrong}"
+                elif not cited:
+                    result["fallback_reason"] = "answer cited no playbook document"
+                else:
+                    result.update(action=text, mode="llm", cited_documents=sorted(cited))
+            except LLMUnavailable as problem:
+                result["fallback_reason"] = str(problem)
+        else:
+            result["fallback_reason"] = "llm disabled (use_llm=False or no GEMINI_API_KEY)"
+
+        if result["mode"] == "fallback":
+            best = hits[0]
+            result.update(action=f'[{best["document"]}] "{_first_paragraphs(best["passage"])}"',
+                          cited_documents=[best["document"]])
+        logger.info("action suggested: mode=%s latency=%.2fs", result["mode"], time.perf_counter() - start)
+        return result
 
     # --- fallback ------------------------------------------------------------
 
