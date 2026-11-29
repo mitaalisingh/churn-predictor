@@ -42,6 +42,20 @@ def validate_customer(bundle, customer):
     return problems
 
 
+def describe_factor(bundle, customer, feature_name):
+    """Turn a model column name into a sentence about this customer.
+
+    The model turns a text column like Contract into one 0/1 column per value
+    (for example Contract_Two year), so the raw name can mislead: it may raise
+    the risk because the customer does NOT have that value.
+    """
+    for column in bundle["categorical_values"]:
+        if feature_name.startswith(column + "_"):
+            value = feature_name[len(column) + 1:]
+            return f"{column} is {value}" if customer[column] == value else f"{column} is not {value}"
+    return f"{feature_name} = {customer[feature_name]}"
+
+
 def predict_churn(bundle, customer):
     """Return churn probability, a risk label and the top factors raising the risk.
 
@@ -69,5 +83,5 @@ def predict_churn(bundle, customer):
     return {
         "churn_probability": round(probability, 3),
         "risk_level": "high" if probability >= bundle["threshold"] else "low",
-        "top_factors_raising_risk": [name for name, push in raising if push > 0],
+        "top_factors_raising_risk": [describe_factor(bundle, customer, name) for name, push in raising if push > 0],
     }

@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from src.predict import load_bundle, predict_churn, validate_customer
+from src.predict import describe_factor, load_bundle, predict_churn, validate_customer
 from src.train import MODEL_PATH
 
 
@@ -47,3 +47,15 @@ def test_predict_churn_raises_on_invalid_input(bundle, customer):
 @pytest.mark.skipif(not Path(MODEL_PATH).exists(), reason="saved model not built (run python -m src.train)")
 def test_the_saved_model_expects_all_19_columns():
     assert len(load_bundle()["feature_columns"]) == 19
+
+
+def test_factor_descriptions_use_the_customers_real_values(bundle, customer):
+    # The customer is on Month-to-month.
+    assert describe_factor(bundle, customer, "Contract_Month-to-month") == "Contract is Month-to-month"
+    assert describe_factor(bundle, customer, "Contract_Two year") == "Contract is not Two year"
+    assert describe_factor(bundle, customer, "tenure") == "tenure = 5"
+
+
+def test_predicted_factors_are_readable_sentences(bundle, customer):
+    for factor in predict_churn(bundle, customer)["top_factors_raising_risk"]:
+        assert factor.startswith(("tenure =", "MonthlyCharges =", "Contract is"))
