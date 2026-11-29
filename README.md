@@ -1,34 +1,78 @@
 # Customer Churn Predictor
 
-Predicts which telecom customers are likely to cancel their service, and explains why.
+Predicts which telecom customers are likely to cancel their service, explains why, and suggests what a retention team could do about it.
 
-A retention team can use the output to decide whom to contact and what to offer before the customer leaves.
+A retention agent fills in one customer's details, sees the risk level with the main reasons, and gets advice taken only from a small set of retention-playbook documents, with the sources shown.
+
+## What it does
+
+1. **Churn model.** A LightGBM classifier on the Telco Customer Churn dataset (7,043 customers, about 27% churn). It was compared with a majority-class baseline, logistic regression, a decision tree and a random forest, using precision, recall, F1 and PR-AUC (accuracy is misleading when only about a quarter of customers churn). SHAP shows what pushes the score up or down, and every column was checked for leakage.
+2. **Playbook search.** 24 synthetic playbook documents are split into chunks and searched with three methods: TF-IDF keywords, sentence embeddings, and embeddings plus a cross-encoder reranker. They are compared with recall@k on separate dev and test questions.
+3. **Assistant.** Gemini calls two tools, `predict_churn` and `search_playbook`, and answers only from what they return. Code checks the answer afterwards and falls back to quoted playbook passages if something is wrong.
+4. **Streamlit app.** A form for the 19 customer columns, the risk level with its top reasons, the assistant's answer with its sources, and a visible `fallback` flag.
 
 ## Status
 
-Work in progress. Project structure and environment are set up; data loading, modelling and the app are being added step by step.
+All four parts are built and tested. Known limits, explained in the sections below:
 
-## Planned approach
-
-- Binary classification on the Telco Customer Churn dataset (about 7,000 customers, roughly 27% churn)
-- Baselines first (majority class, logistic regression), then tree models (decision tree, random forest, LightGBM)
-- Evaluation with precision, recall, F1, PR-AUC and a confusion matrix, since accuracy is misleading on imbalanced data
-- Careful train / validation / test splits and a check for data leakage
-- Per-customer explanations with SHAP
-- A small Streamlit app to try the model
+- The train, validation and test split is random, because the data has no date column.
+- The playbook documents and the search questions are synthetic and were written by the same author, so the search results are indicative only.
+- The 10 live assistant cases were run twice on the Gemini free tier and the runs were unreliable because of API errors and rate limits, so they are not a trustworthy score of the assistant.
+- Answers can be slow when the Gemini API is slow.
 
 ## Project structure
 
 ```
 churn-predictor/
-├── data/            raw dataset (telco_churn.csv)
-├── notebooks/       exploration notebooks
-├── src/             reusable code
-├── tests/           automated tests
-├── models/          saved trained model
-├── app.py           Streamlit app
-├── requirements.txt pinned dependencies
+├── app.py                        Streamlit app
+├── data/
+│   ├── telco_churn.csv           raw dataset (download from Kaggle; not in the repository)
+│   ├── playbook/                 24 synthetic playbook documents (.txt)
+│   ├── playbook_questions.csv    48 search questions (24 dev, 24 test)
+│   ├── playbook_offtopic.csv     10 off-topic questions
+│   └── assistant_cases.json      10 live test cases for the assistant
+├── models/                       saved churn model (made by src/train.py; not in the repository)
+├── notebooks/
+│   ├── 01_exploration.ipynb      first look at the data and churn rates
+│   ├── 02_baselines.ipynb        majority class and logistic regression
+│   ├── 03_tree_models.ipynb      decision tree, overfitting plot, random forest, cross-validation
+│   ├── 04_lightgbm.ipynb         LightGBM and the three-model comparison
+│   ├── 05_metrics_threshold.ipynb  threshold choice and confusion matrix
+│   ├── 06_leakage_check.ipynb    each column on its own
+│   └── 07_shap.ipynb             SHAP explanations
+├── reports/
+│   ├── metrics.json              model results (written by src/make_report.py)
+│   ├── assistant_eval.json       live assistant results (written by src/run_assistant_eval.py)
+│   └── figures/                  overfitting and SHAP figures
+├── src/
+│   ├── data.py                   load, clean and split the data
+│   ├── features.py               scaling and one-hot encoding
+│   ├── metrics.py                scores and the threshold search
+│   ├── train.py                  train and save the churn model
+│   ├── predict.py                check a customer, predict, explain
+│   ├── search.py                 chunking, TF-IDF, embeddings, reranker, recall@k
+│   ├── evaluate_search.py        compare the search methods on dev and test questions
+│   ├── tools.py                  the two assistant tools and the dispatcher
+│   ├── assistant.py              Gemini tool-calling loop, guardrails, fallback
+│   ├── run_assistant_eval.py     run the live cases against Gemini
+│   ├── timing.py                 time per stage of a request
+│   └── make_report.py            results file, figures and README tables
+├── tests/                        automated tests (pytest)
+├── .env.example                  template for the local .env file
+├── .gitattributes                counts notebooks as documentation in GitHub's language stats
+├── requirements.txt              pinned dependencies
+├── requirements-embeddings.txt   pinned extra dependency for the playbook search
 └── README.md
+```
+
+## Run it
+
+After the setup below:
+
+```
+python -m src.train              # train and save the churn model
+streamlit run app.py             # open the app
+python -m pytest                 # run the tests
 ```
 
 ## Setup
