@@ -7,6 +7,7 @@ from src.overview import (
     Step, apply_path, available_options, band_counts, breadcrumb, build_frame, check_file,
     customer_table, describe_group, factor_counts, filter_unseen, group_stats, group_summary,
     normalize, overall_churn_rate, pretty, rate_sentence, risk_band, still_here, tenure_group, tiles,
+    count_text, factor_text, format_share, reason_comparison, reasons_sentence, with_reason,
 )
 from src.train import fit_bundle
 
@@ -29,6 +30,8 @@ def small_frame():
     df["risk_band"] = [risk_band(p, 0.4) for p in df["risk"]]
     df.loc[df["left"], "risk_band"] = ""
     df["factor_texts"] = [["A"], ["A", "B"], ["A", "B"], ["B"], [], ["A"], [], []]
+    # which model column each reason is about: "A" is about tenure, "B" about the monthly charge
+    df["factor_columns"] = [[{"A": "tenure", "B": "MonthlyCharges"}[t] for t in texts] for texts in df["factor_texts"]]
     df["seen"] = [True, False, True, False, False, True, True, False]
     return df
 
@@ -227,7 +230,7 @@ def test_build_frame_scores_everyone_and_explains_in_plain_words(model_and_raw):
     assert all(len(texts) <= 3 for texts in frame["factor_texts"])
     sentences = {t for texts in frame["factor_texts"] for t in texts}
     assert any(t.startswith("Contract is") for t in sentences)
-    assert all((" is " in t or " are " in t) for t in sentences)
+    assert not [t for t in sentences if "=" in t or "_" in t]      # no raw column names or values like "x = 5"
 
 
 def test_without_a_churn_column_everyone_is_still_here_and_without_ids_seen_is_unknown(model_and_raw):
@@ -278,4 +281,106 @@ def test_reasons_about_numbers_read_as_normal_sentences(model_and_raw):
     means = {"tenure": 36.0, "MonthlyCharges": 65.0, "SeniorCitizen": 0.16}
     assert factor_text(bundle, {**row, "tenure": 5}, "tenure", means) == "Tenure is below average"
     assert factor_text(bundle, {**row, "MonthlyCharges": 100.0}, "MonthlyCharges", means) == "Monthly charges are above average"
-    assert factor_text(bundle, {**row, "SeniorCitizen": 1}, "SeniorCitizen", means) == "Senior citizen is Yes"
+    assert factor_text(bundle, {**row, "SeniorCitizen": 1}, "SeniorCitizen", means) == "Is a senior citizen"
+
+
+# --- level 3: reasons in the group against everyone still here ---
+
+MTM = [Step("group", "Contract", "Month-to-month")]
+
+
+def comparison_for(path, frame=None):
+    frame = small_frame() if frame is None else frame
+    return reason_comparison(still_here(apply_path(frame, path)), still_here(frame), path)
+
+
+def test_reasons_are_ordered_by_how_much_more_common_they_are_in_the_group_than_overall():
+    table = comparison_for(MTM)
+    # still here in the group: c3 (A, B) and c4 (B). Everyone still here: five customers, A in 1, B in 2.
+    assert table["factor"].tolist() == ["B", "A"]
+    assert table["gap"].round(2).tolist() == [0.6, 0.3]          # B: 100% - 40%, A: 50% - 20%
+
+
+def test_the_ordering_follows_the_gap_not_the_group_share():
+    frame = small_frame()
+    # still here: c3, c4 (the group) and c5, c7, c8. "A" is everywhere; "B" only for c3.
+    texts = {"c3": ["A", "B"], "c4": ["A"], "c5": ["A"], "c7": ["A"], "c8": ["A"]}
+    frame["factor_texts"] = [texts.get(i, []) for i in frame["ID"]]
+    frame["factor_columns"] = [[{"A": "tenure", "B": "MonthlyCharges"}[t] for t in x] for x in frame["factor_texts"]]
+    table = comparison_for(MTM, frame).set_index("factor")
+    assert table.loc["A", "share"] == 1.0 and table.loc["B", "share"] == 0.5      # A is more common in the group...
+    assert table.index.tolist() == ["B", "A"]                                      # ...but B is more over-represented
+
+
+def test_the_tooltip_texts_show_both_counts_and_percentages():
+    row = comparison_for(MTM).iloc[0]
+    assert row["group_text"] == "2 of 2 (100%)"
+    assert row["overall_text"] == "2 of 5 (40%)"
+
+
+def test_the_factor_that_defines_the_group_is_not_in_the_chart():
+    frame = small_frame()
+    frame["factor_texts"] = [t + ["Contract is Month-to-month"] if c == "Month-to-month" else t
+                             for t, c in zip(frame["factor_texts"], frame["Contract"])]
+    frame["factor_columns"] = [c + ["Contract"] if x == "Month-to-month" else c
+                               for c, x in zip(frame["factor_columns"], frame["Contract"])]
+    table = comparison_for(MTM, frame)
+    assert "Contract is Month-to-month" not in table["factor"].tolist()
+    assert table["factor"].tolist() == ["B", "A"]
+
+
+def test_the_sentence_names_the_reasons_that_are_clearly_more_common():
+    sentence = reasons_sentence(comparison_for(MTM), MTM)
+    assert sentence.startswith("Clearly more common in this group")
+    assert "B (100% against 40%)" in sentence and "A (50% against 20%)" in sentence
+
+
+def test_the_sentence_says_little_difference_when_every_gap_is_under_five_points():
+    frame = small_frame()
+    path = [Step("group", "Gender", "Female")]
+    # the whole data set is the group, so every gap is zero
+    table = reason_comparison(still_here(frame), still_here(frame), path)
+    assert (table["gap"].abs() < 0.05).all()
+    assert reasons_sentence(table, path) == "Gender makes little difference here: the reasons look the same as for all customers."
+
+
+def test_a_share_under_one_percent_is_written_with_its_count():
+    assert format_share(0.003) == "<1%"
+    assert count_text(3, 966) == "3 of 966 (<1%)"
+    assert format_share(0.45) == "45%" and count_text(435, 966) == "435 of 966 (45%)"
+    assert format_share(0.0) == "0%" and format_share(0.01) == "1%"
+
+
+def test_with_reason_keeps_only_customers_who_have_that_reason():
+    ids = with_reason(small_frame(), "A")["ID"].tolist()
+    assert ids == ["c1", "c2", "c3", "c6"]
+
+
+# --- readable reason wording ---
+
+WORDING_BUNDLE = {
+    "numeric_ranges": {"SeniorCitizen": (0.0, 1.0), "tenure": (0.0, 72.0)},
+    "categorical_values": {"MultipleLines": ["No", "No phone service", "Yes"], "TechSupport": ["No", "No internet service", "Yes"],
+                           "Contract": ["Month-to-month", "One year", "Two year"]},
+}
+
+
+def wording(feature, **customer):
+    return factor_text(WORDING_BUNDLE, customer, feature, {"tenure": 32.0})
+
+
+def test_not_no_and_not_yes_are_reworded_to_plain_phrases():
+    assert wording("MultipleLines_No", MultipleLines="Yes") == "Has multiple lines"
+    assert wording("TechSupport_Yes", TechSupport="No") == "Does not have tech support"
+    assert wording("MultipleLines_No", MultipleLines="No phone service") == "Multiple lines is No phone service"
+
+
+def test_a_senior_citizen_value_is_reworded():
+    assert wording("SeniorCitizen", SeniorCitizen=1) == "Is a senior citizen"
+    assert wording("SeniorCitizen", SeniorCitizen=0) == "Is not a senior citizen"
+
+
+def test_other_wording_is_unchanged():
+    assert wording("TechSupport_No", TechSupport="No") == "Tech support is No"
+    assert wording("Contract_Two year", Contract="Month-to-month") == "Contract is not Two year"
+    assert wording("tenure", tenure=5) == "Tenure is below average"

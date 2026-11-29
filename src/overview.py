@@ -23,6 +23,17 @@ GROUP_COLUMNS = {
     "Senior citizen": "Senior citizen group",
     "Gender": "gender",
 }
+# The model column behind each option. A reason about this column is part of how the
+# group was chosen, so level 3 leaves it out (for example, Contract for a Contract group).
+GROUP_SOURCE = {
+    "Contract": "Contract",
+    "Internet service": "InternetService",
+    "Payment method": "PaymentMethod",
+    "Tenure group": "tenure",
+    "Monthly charge band": "MonthlyCharges",
+    "Senior citizen": "SeniorCitizen",
+    "Gender": "gender",
+}
 TENURE_LABELS = ["Under 12 months", "12 to 24 months", "24 to 48 months", "48 or more months"]
 TENURE_EDGES = [-np.inf, 12, 24, 48, np.inf]  # each group includes its lower edge: 12 is "12 to 24"
 BAND_ORDER = ["low", "medium", "high"]
@@ -78,18 +89,51 @@ def pretty(column):
     return " ".join(words)
 
 
+def factor_source(bundle, feature_name):
+    """The customer column a model column comes from (Contract_Two year -> Contract)."""
+    if feature_name in bundle["numeric_ranges"]:
+        return feature_name
+    return next(c for c in bundle["categorical_values"] if feature_name.startswith(c + "_"))
+
+
+# Plain phrases for yes/no columns: column -> (when the customer has it, when the customer does not)
+YES_NO_PHRASES = {
+    "SeniorCitizen": ("Is a senior citizen", "Is not a senior citizen"),
+    "Partner": ("Has a partner", "Does not have a partner"),
+    "Dependents": ("Has dependents", "Does not have dependents"),
+    "PhoneService": ("Has phone service", "Does not have phone service"),
+    "MultipleLines": ("Has multiple lines", "Does not have multiple lines"),
+    "OnlineSecurity": ("Has online security", "Does not have online security"),
+    "OnlineBackup": ("Has online backup", "Does not have online backup"),
+    "DeviceProtection": ("Has device protection", "Does not have device protection"),
+    "TechSupport": ("Has tech support", "Does not have tech support"),
+    "StreamingTV": ("Streams TV", "Does not stream TV"),
+    "StreamingMovies": ("Streams movies", "Does not stream movies"),
+    "PaperlessBilling": ("Uses paperless billing", "Does not use paperless billing"),
+}
+
+
 def factor_text(bundle, row, feature_name, means):
     """A readable sentence for one risk-raising model column of one customer."""
     if feature_name in bundle["numeric_ranges"]:
         low, high = bundle["numeric_ranges"][feature_name]
         name = pretty(feature_name)
         if (low, high) == (0.0, 1.0):                       # a yes/no column stored as 0 and 1
-            return f"{name} is {'Yes' if row[feature_name] == 1 else 'No'}"
+            yes_phrase, no_phrase = YES_NO_PHRASES.get(feature_name, (f"{name} is Yes", f"{name} is No"))
+            return yes_phrase if row[feature_name] == 1 else no_phrase
         side = "below" if row[feature_name] < means[feature_name] else "above"
         verb = "are" if name.endswith("s") else "is"        # "Monthly charges are", "Tenure is"
         return f"{name} {verb} {side} average"
     sentence = describe_factor(bundle, row, feature_name)
     column = next(c for c in bundle["categorical_values"] if feature_name.startswith(c + "_"))
+    # "Multiple lines is not No" is hard to read: say "Has multiple lines" instead
+    if column in YES_NO_PHRASES and sentence in (f"{column} is not No", f"{column} is not Yes"):
+        yes_phrase, no_phrase = YES_NO_PHRASES[column]
+        if sentence.endswith("not No") and row[column] == "Yes":
+            return yes_phrase
+        if sentence.endswith("not Yes") and row[column] == "No":
+            return no_phrase
+        return f"{pretty(column)} is {row[column]}"             # e.g. "No phone service"
     return sentence.replace(column, pretty(column), 1)
 
 
@@ -129,6 +173,7 @@ def build_frame(raw, bundle, known_training_ids=None, validate=True):
     means = df[list(bundle["numeric_ranges"])].mean()
     rows = df[bundle["feature_columns"]].to_dict("records")
     df["factor_texts"] = [[factor_text(bundle, rows[i], name, means) for name, _ in f] for i, f in enumerate(factors)]
+    df["factor_columns"] = [[factor_source(bundle, name) for name, _ in f] for f in factors]
 
     can_tell = known_training_ids is not None and ID_COLUMN in raw.columns and df["ID"].isin(known_training_ids).any()
     df["seen"] = df["ID"].isin(known_training_ids) if can_tell else False
@@ -277,10 +322,23 @@ def describe_group(selected, everyone, categorical_columns, top=3):
     return "Compared with all customers, this group is more likely to have: " + "; ".join(bits) + "."
 
 
-def factor_counts(selected_still_here):
-    """How often each reason appears among the selected customers who are still here."""
+def hidden_columns(path):
+    """Model columns the user already chose in the drill-down. Their reasons are not shown again."""
+    return {GROUP_SOURCE[step.option] for step in path if step.kind == "group"}
+
+
+def factor_counts(selected_still_here, hidden=()):
+    """How often each reason appears among the selected customers who are still here.
+
+    Reasons about a column in `hidden` are left out. The group size stays the full group.
+    """
     total = len(selected_still_here)
-    counter = Counter(text for texts in selected_still_here["factor_texts"] for text in texts)
+    counter = Counter()
+    if total:
+        for texts, columns in zip(selected_still_here["factor_texts"], selected_still_here.get("factor_columns", [[]] * total)):
+            for text, column in zip(texts, columns if hidden else [None] * len(texts)):
+                if column not in hidden:
+                    counter[text] += 1
     rows = sorted(counter.items(), key=lambda item: (-item[1], item[0]))
     return pd.DataFrame({
         "factor": [f for f, _ in rows],
@@ -288,6 +346,66 @@ def factor_counts(selected_still_here):
         "share": [c / total for _, c in rows],
         "group_size": total,
     }, columns=["factor", "customers", "share", "group_size"])
+
+
+def why_and_note(selected_still_here, path):
+    """The reasons to show for the group, and a one-line note when there is nothing to show."""
+    counts = factor_counts(selected_still_here, hidden_columns(path))
+    if not counts.empty:
+        return counts, None
+    if factor_counts(selected_still_here).empty:
+        return counts, "None of the customers still here has a risk-raising reason."
+    return counts, "Every reason the model gives for these customers is part of how the group was chosen, so there is nothing more to show."
+
+
+GAP_CLEAR = 0.05   # a reason is "clearly more common" in the group when it is 5 points above the overall share
+
+
+def format_share(share):
+    """A percentage for people. A share above zero but under 1% is written <1%, never 0%."""
+    return "<1%" if 0 < share < 0.01 else f"{share:.0%}"
+
+
+def count_text(customers, total):
+    """For example '430 of 966 (45%)'."""
+    return f"{customers:,} of {total:,} ({format_share(customers / total if total else 0)})"
+
+
+def reason_comparison(group_here, everyone_here, path):
+    """Each reason's share in the group next to its share among all customers still here.
+
+    The reason that defines the group is left out (see hidden_columns). Rows are ordered by
+    how much more common the reason is in the group than overall, most over-represented first.
+    """
+    in_group = factor_counts(group_here, hidden_columns(path))
+    overall = factor_counts(everyone_here).set_index("factor")
+    table = in_group.copy()
+    table["overall_customers"] = table["factor"].map(overall["customers"]).fillna(0).astype(int)
+    table["overall_size"] = len(everyone_here)
+    table["overall_share"] = table["overall_customers"] / table["overall_size"] if len(everyone_here) else 0.0
+    table["gap"] = table["share"] - table["overall_share"]
+    table["group_text"] = [count_text(c, n) for c, n in zip(table["customers"], table["group_size"])]
+    table["overall_text"] = [count_text(c, n) for c, n in zip(table["overall_customers"], table["overall_size"])]
+    return table.sort_values(["gap", "factor"], ascending=[False, True]).reset_index(drop=True)
+
+
+def reasons_sentence(comparison, path):
+    """One plain sentence above the chart: which reasons are clearly more common here than overall."""
+    clear = comparison[comparison["gap"] >= GAP_CLEAR]
+    if clear.empty:
+        options = [step.option for step in path if step.kind == "group"]
+        if not options:
+            return "Being in this group makes little difference here: the reasons look the same as for all customers."
+        names = options[0] if len(options) == 1 else ", ".join(options[:-1]) + " and " + options[-1]
+        verb = "makes" if len(options) == 1 else "make"
+        return f"{names} {verb} little difference here: the reasons look the same as for all customers."
+    parts = [f"{r.factor} ({format_share(r.share)} against {format_share(r.overall_share)})" for r in clear.head(3).itertuples()]
+    return "Clearly more common in this group than among all customers still here: " + "; ".join(parts) + "."
+
+
+def with_reason(selected, reason):
+    """Only the customers who have this reason among their top reasons."""
+    return selected[[reason in texts for texts in selected["factor_texts"]]]
 
 
 def customer_table(selected, include_left=False):
