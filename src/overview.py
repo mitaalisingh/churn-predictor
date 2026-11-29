@@ -305,6 +305,9 @@ class ActionCache:
             self._items[key] = create()
         return self._items[key]
 
+    def get(self, key):
+        return self._items[key]
+
     def discard(self, key):
         self._items.pop(key, None)
 
