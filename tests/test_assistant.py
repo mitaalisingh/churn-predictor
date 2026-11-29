@@ -66,6 +66,13 @@ def test_citation_check_passes_and_fails_correctly():
     assert check_citations("No citations here.", []) == []
 
 
+def test_grouped_citations_are_checked_too():
+    # Gemini sometimes writes [a, b] instead of [a] [b].
+    assert check_citations("See [a, b].", ["a", "b"]) == []
+    assert check_citations("See [a, made_up_doc].", ["a"]) == ["made_up_doc"]
+    assert check_citations("See [a,b] and [c].", ["a"]) == ["b", "c"]
+
+
 def test_answer_citing_an_unreturned_document_falls_back(bundle):
     bot, _, _ = make(bundle, [search_call(), final("Offer 90% off [invented_policy].")])
     result = bot.ask("The bill is too high")

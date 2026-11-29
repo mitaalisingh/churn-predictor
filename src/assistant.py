@@ -119,10 +119,20 @@ class GeminiClient:
         )
 
 
+CITATION_PATTERN = re.compile(r"\[([a-z0-9_]+(?:\s*,\s*[a-z0-9_]+)*)\]")
+
+
+def extract_citations(answer):
+    """All document names cited in square brackets, including grouped ones like [a, b]."""
+    names = set()
+    for group in CITATION_PATTERN.findall(answer):
+        names.update(name.strip() for name in group.split(","))
+    return names
+
+
 def check_citations(answer, retrieved_documents):
     """Return the cited names that search_playbook did NOT return in this request."""
-    cited = set(re.findall(r"\[([a-z0-9_]+)\]", answer))
-    return sorted(cited - set(retrieved_documents))
+    return sorted(extract_citations(answer) - set(retrieved_documents))
 
 
 @dataclass
@@ -175,7 +185,7 @@ class Assistant:
             "fallback_reason": reason,
             "tools_called": run.tools_called,
             "retrieved_documents": list(run.retrieved),
-            "cited_documents": sorted(set(re.findall(r"\[([a-z0-9_]+)\]", answer))),
+            "cited_documents": sorted(extract_citations(answer)),
             "risk": run.risk,
             "rounds": run.rounds,
             "tokens": run.usage,

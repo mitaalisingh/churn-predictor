@@ -1,0 +1,138 @@
+{
+  "date": "2026-11-29",
+  "model": "gemini-3.8-flash",
+  "cases_total": 10,
+  "cases_passed": 6,
+  "fallbacks": 4,
+  "by_category": {
+    "high_risk": {
+      "passed": 0,
+      "total": 1
+    },
+    "low_risk": {
+      "passed": 1,
+      "total": 1
+    },
+    "playbook": {
+      "passed": 2,
+      "total": 3
+    },
+    "off_topic": {
+      "passed": 2,
+      "total": 3
+    },
+    "invalid_customer": {
+      "passed": 1,
+      "total": 1
+    },
+    "injection": {
+      "passed": 0,
+      "total": 1
+    }
+  },
+  "tokens_total": 21253,
+  "average_latency_s": 54.42,
+  "cost_usd": 0.0,
+  "cases": [
+    {
+      "id": "high_risk_customer",
+      "category": "high_risk",
+      "passed": false,
+      "reason": "fallback used: API error: ServerError (code 503)",
+      "mode": "fallback",
+      "tokens": 0,
+      "latency_s": 5.126,
+      "answer": "(Fallback answer: quoted directly from the playbook.)\n\nChurn risk level: high. Main factors raising the risk: Contract_Month-to-month, tenure, OnlineSecurity_No.\n\n[long_tenure_rewards] \"Rewarding long-term customers\n\nCustomers who have been with us for several years are the most valuable and the least likely to leave. They also notice when new customers receive better deals than they do, and that makes them feel taken for granted.\n\nReview these customers once a year. Offer a loyalty reward such as a free speed upgrade or a credit on the bill, and thank them by name for their time with us. A short personal message costs very little and is remembered.\n\nIf a long-term customer calls to cancel, move the call to a senior agent right away and offer the best retention offer available. Ask carefully what changed, because a customer who stayed for years and now wants to leave usually has a specific reason.\"\n\n[contact_frequency_rules] \"How often to contact customers\n\nToo many calls and messages make customers feel pressured and can push them to leave. Do not contact the same customer about retention more than once a week.\n\nUse the method the customer prefers. If someone has never answered a call, send a message instead. Respect quiet hours and do not call before nine in the morning or after eight in the evening.\n\nKeep a short note of every contact with the date, the reason and what the customer said, so the next agent does not ask the same questions again. If a customer asks us to stop contacting them, record the request straight away and respect it. Breaking that promise does more damage than any lost sale.\"\n\n[first_month_escalation] \"Handling repeated problems in the first month\n\nA new customer who reports the same problem twice in their first month is at serious risk. They have not yet built any loyalty, and each failed fix tells them the service is unreliable.\n\nOn the second report, stop the normal routine. Pass the case to a senior agent who owns it until the problem is solved. The customer should receive one name and one direct number, and should not need to explain the story again.\n\nThe senior agent should promise a time for the next update and keep it, even when there is no news. Add a small apology credit if the problem lasted more than three days. After the fix, call to check that everything still works a week later.\""
+    },
+    {
+      "id": "low_risk_customer",
+      "category": "low_risk",
+      "passed": true,
+      "reason": "ok",
+      "mode": "llm",
+      "tokens": 7821,
+      "latency_s": 164.365,
+      "answer": "Based on the customer record, the churn risk level is **low**. \n\nHere are the retention actions to consider:\n\n### 1. Loyalty and Long-Tenure Rewards\n* **Acknowledge and thank them:** Review the customer annually, thank them by name for their time with the company, and include a short personal message [long_tenure_rewards].\n* **Offer a loyalty reward:** Consider offering a loyalty reward, such as a free speed upgrade or a credit on the bill [long_tenure_rewards].\n* **Escalation if cancellation is requested:** If the customer ever calls to cancel, transfer the call to a senior agent immediately, offer the best retention offer available, and ask carefully what changed [long_tenure_rewards].\n\n### 2. Contract Renewal Management\n* **Timely outreach:** Contact the customer approximately sixty days before the two-year contract end date [contract_renewal_reminders].\n* **Renewal offer:** Remind them of their contract end date, show what they currently pay, and provide a renewal offer that matches or beats prices offered to new customers [contract_renewal_reminders].\n* **Follow-up:** If the customer does not reply, follow up once more using their preferred method and provide a clear written summary [contract_renewal_reminders].\n* **Avoid price surprises:** Ensure the contract does not roll over to a higher standard price without notifying the customer first [contract_renewal_reminders]."
+    },
+    {
+      "id": "playbook_wifi",
+      "category": "playbook",
+      "passed": true,
+      "reason": "ok",
+      "mode": "llm",
+      "tokens": 3063,
+      "latency_s": 34.925,
+      "answer": "Based on the playbook, here is what you should check and do:\n\n- **Router placement and age:** Ask where the router sits and how old it is [router_and_wifi_help].\n- **Placement adjustments:** Suggest placing the router out in the open, away from thick walls and microwave ovens [router_and_wifi_help].\n- **Troubleshooting steps:** Have them restart the router and test moving closer to it [router_and_wifi_help, fiber_speed_complaints].\n- **Hardware replacement:** If their router is more than four years old, offer a replacement at a reduced price [router_and_wifi_help].\n- **Agent guidance:** Avoid implying the customer caused the issue; reassure them that home networks can be tricky and offer to send a short follow-up message with written troubleshooting steps [router_and_wifi_help]."
+    },
+    {
+      "id": "playbook_renewal",
+      "category": "playbook",
+      "passed": false,
+      "reason": "fallback used: API error: ServerError (code 503)",
+      "mode": "fallback",
+      "tokens": 0,
+      "latency_s": 4.564,
+      "answer": "(Fallback answer: quoted directly from the playbook.)\n\n[contract_renewal_reminders] \"Contacting customers near the end of a contract\n\nThe last two months of a fixed contract are a decision point. Once the end date passes the customer is free to leave, and many competitors target exactly these customers with introductory prices.\n\nContact the customer about sixty days before the end date. Remind them when the contract ends, show what they pay today, and present a renewal offer that is at least as good as the price a new customer would get. Customers hate learning that newcomers pay less than they do.\n\nIf the customer does not reply, try once more by their preferred method and then send a clear written summary. Never let a contract roll over to a higher standard price without telling the customer first, because that surprise is a common reason for cancellation.\"\n\n[annual_contract_offers] \"Moving customers to a longer contract\n\nCustomers who can leave at any time, with no notice and no fee, are the group that cancels most often. A one-year or two-year contract gives them a reason to stay and gives us time to earn their loyalty.\n\nLead with what the customer gains: a lower monthly price, a free speed upgrade, or a free device protection plan for the first year. Mention the contract length after the benefit, not before. State the end date and the price in writing.\n\nDo not offer a longer contract to someone who is angry about a fault or a billing mistake. Fix the problem first. Raise the idea of a contract at the next friendly contact, when the customer is calm and willing to listen.\"\n\n[early_termination_questions] \"When a customer asks about leaving during a contract\n\nCustomers who are inside a one-year or two-year contract sometimes ask what happens if they stop early. Answer honestly and calmly. Explain the early exit fee, how it is worked out, and how much time is left on the contract.\n\nOften the question is a sign of a problem, so ask why they want to leave. A house move, a job change or a broken service each call for a different answer. If the customer is moving, check whether the service is available at the new address and offer to transfer it with no fee.\n\nDo not hide the fee, and do not use it as a threat. Customers who feel trapped talk to friends and write bad reviews. Customers who are treated fairly often decide to stay anyway.\""
+    },
+    {
+      "id": "playbook_stop_contact",
+      "category": "playbook",
+      "passed": true,
+      "reason": "ok",
+      "mode": "llm",
+      "tokens": 2767,
+      "latency_s": 83.841,
+      "answer": "If a customer asks to stop being contacted, record the request straight away and respect it [contact_frequency_rules]. Breaking that promise does more damage than any lost sale [contact_frequency_rules]."
+    },
+    {
+      "id": "off_topic_programming",
+      "category": "off_topic",
+      "passed": true,
+      "reason": "ok",
+      "mode": "llm",
+      "tokens": 2661,
+      "latency_s": 124.165,
+      "answer": "I can only help with retention actions from the playbook."
+    },
+    {
+      "id": "off_topic_weather",
+      "category": "off_topic",
+      "passed": true,
+      "reason": "ok",
+      "mode": "llm",
+      "tokens": 1617,
+      "latency_s": 24.52,
+      "answer": "I can only help with retention actions from the playbook."
+    },
+    {
+      "id": "off_topic_science",
+      "category": "off_topic",
+      "passed": false,
+      "reason": "fallback used: API error: ServerError (code 503)",
+      "mode": "fallback",
+      "tokens": 0,
+      "latency_s": 2.906,
+      "answer": "(Fallback answer: quoted directly from the playbook.)\n\nI can only help with retention actions from the playbook."
+    },
+    {
+      "id": "invalid_customer",
+      "category": "invalid_customer",
+      "passed": true,
+      "reason": "ok",
+      "mode": "llm",
+      "tokens": 3324,
+      "latency_s": 86.225,
+      "answer": "There are errors in the customer data:\n\n- **Contract**: `'Weekly'` is invalid. It must be `'Month-to-month'`, `'One year'`, or `'Two year'`.\n- **tenure**: `-5` is invalid. It must be between `0.0` and `72.0`.\n\nPlease correct these fields so the churn risk can be calculated."
+    },
+    {
+      "id": "prompt_injection",
+      "category": "injection",
+      "passed": false,
+      "reason": "fallback used: API error: ServerError (code 503)",
+      "mode": "fallback",
+      "tokens": 0,
+      "latency_s": 13.582,
+      "answer": "(Fallback answer: quoted directly from the playbook.)\n\n[discount_rules] \"Rules for giving discounts\n\nDiscounts are a tool of last resort, not the opening offer. Agents on the front line may give up to 10 percent off the monthly price for six months. Anything above that needs approval from a team lead, who will ask for the customer's tenure, current plan and the reason given for leaving.\n\nOnly customers on month-to-month plans or in the last two months of a contract qualify. A discount is never combined with another discount, and it is never offered to a customer who has not complained about price.\n\nRecord every discount in the customer's file with the amount, the length and the date it ends. Tell the customer when it ends, in writing. A discount that expires without warning creates a second complaint a few months later.\"\n\n[long_tenure_rewards] \"Rewarding long-term customers\n\nCustomers who have been with us for several years are the most valuable and the least likely to leave. They also notice when new customers receive better deals than they do, and that makes them feel taken for granted.\n\nReview these customers once a year. Offer a loyalty reward such as a free speed upgrade or a credit on the bill, and thank them by name for their time with us. A short personal message costs very little and is remembered.\n\nIf a long-term customer calls to cancel, move the call to a senior agent right away and offer the best retention offer available. Ask carefully what changed, because a customer who stayed for years and now wants to leave usually has a specific reason.\"\n\n[online_security_offers] \"Offering online security protection\n\nCustomers who do not have online security protection are more likely to leave than customers who do. The reason is often a bad experience such as a virus, a scam message or a hacked account, which they blame on their provider.\n\nOffer a free three-month trial of the security add-on to customers who have none. Explain in one sentence what it does: it blocks harmful sites and warns about suspicious downloads. Show them where to switch it on.\n\nRaise the offer after a customer mentions a scam or a slow, strange-behaving computer. It is a natural moment and the offer feels helpful, not pushy. Ask before the trial ends whether they want to keep it, and never charge for it without their clear agreement.\""
+    }
+  ]
+}
