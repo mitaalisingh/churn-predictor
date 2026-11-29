@@ -14,12 +14,14 @@ from dataclasses import dataclass, field
 from dotenv import load_dotenv
 
 from src.data import PROJECT_ROOT
+from src.timing import start_collecting, timed
 
 logger = logging.getLogger("assistant")
 
 MODEL_NAME = "gemini-3.8-flash"  # stable, free tier, supports function calling (checked in the Gemini docs)
 MAX_ROUNDS = 4        # at most 4 model calls per question
-MAX_RETRIES = 2       # extra tries after a 429 (rate limit)
+MAX_RETRIES = 2       # extra tries after a 429 (rate limit) or a 503 (server busy)
+RETRY_CODES = (429, 503)
 BACKOFF_SECONDS = 2   # waits 2s, then 4s
 # The Gemini free tier costs nothing, so the cost of every request is 0.0.
 COST_USD = 0.0
@@ -154,6 +156,7 @@ class Assistant:
 
     def ask(self, question, customer=None):
         start = time.perf_counter()
+        stage_times = start_collecting()
         run = _Run()
         mode, reason = "llm", None
         answer = ""
@@ -175,9 +178,12 @@ class Assistant:
             answer = self._extractive_answer(question, customer, run)
 
         latency = time.perf_counter() - start
+        stage_times["total"] = latency
+        stages = {stage: round(stage_times.get(stage, 0.0), 3)
+                  for stage in ("predict", "explain", "search", "rerank", "llm", "backoff", "total")}
         logger.info(
-            "request done: mode=%s rounds=%d tokens=%d latency=%.2fs cost=$%.2f",
-            mode, run.rounds, run.usage["total"], latency, COST_USD,
+            "request done: mode=%s rounds=%d tokens=%d cost=$%.2f stages(s)=%s",
+            mode, run.rounds, run.usage["total"], COST_USD, stages,
         )
         return {
             "answer": answer,
@@ -190,6 +196,7 @@ class Assistant:
             "rounds": run.rounds,
             "tokens": run.usage,
             "latency_s": round(latency, 3),
+            "stage_seconds": stages,
             "cost_usd": COST_USD,
         }
 
@@ -219,14 +226,16 @@ class Assistant:
     def _generate_with_retries(self, history):
         for attempt in range(MAX_RETRIES + 1):
             try:
-                return self.client.generate(history, SYSTEM_PROMPT, self.dispatcher.declarations)
+                with timed("llm"):
+                    return self.client.generate(history, SYSTEM_PROMPT, self.dispatcher.declarations)
             except Exception as error:  # the SDK raises its own error classes; all are handled the same way
                 code = getattr(error, "code", None)
-                if code == 429 and attempt < MAX_RETRIES:
-                    self.sleep(BACKOFF_SECONDS * 2 ** attempt)
+                if code in RETRY_CODES and attempt < MAX_RETRIES:
+                    with timed("backoff"):
+                        self.sleep(BACKOFF_SECONDS * 2 ** attempt)
                     continue
-                if code == 429:
-                    raise LLMUnavailable(f"rate limit (429) persisted after {MAX_RETRIES} retries")
+                if code in RETRY_CODES:
+                    raise LLMUnavailable(f"API busy or rate-limited (code {code}) persisted after {MAX_RETRIES} retries")
                 # Only the error type and code are kept, never the full message.
                 raise LLMUnavailable(f"API error: {type(error).__name__} (code {code})")
 

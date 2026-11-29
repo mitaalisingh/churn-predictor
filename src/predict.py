@@ -3,6 +3,7 @@ import math
 import joblib
 import pandas as pd
 
+from src.timing import timed
 from src.train import MODEL_PATH
 
 
@@ -52,16 +53,18 @@ def predict_churn(bundle, customer):
 
     row = pd.DataFrame([customer], columns=bundle["feature_columns"])
     pipeline = bundle["pipeline"]
-    probability = float(pipeline.predict_proba(row)[0, 1])
+    with timed("predict"):
+        probability = float(pipeline.predict_proba(row)[0, 1])
 
     # LightGBM can return each column's push on the score (TreeSHAP) with pred_contrib=True.
     # The last number is the starting value, so it is dropped.
-    transformed = pipeline[:-1].transform(row)
-    if hasattr(transformed, "toarray"):
-        transformed = transformed.toarray()
-    pushes = pipeline[-1].predict(transformed, pred_contrib=True)[0][:-1]
-    names = [n.split("__", 1)[1] for n in pipeline[0].get_feature_names_out()]
-    raising = sorted(zip(names, pushes), key=lambda pair: pair[1], reverse=True)[:3]
+    with timed("explain"):
+        transformed = pipeline[:-1].transform(row)
+        if hasattr(transformed, "toarray"):
+            transformed = transformed.toarray()
+        pushes = pipeline[-1].predict(transformed, pred_contrib=True)[0][:-1]
+        names = [n.split("__", 1)[1] for n in pipeline[0].get_feature_names_out()]
+        raising = sorted(zip(names, pushes), key=lambda pair: pair[1], reverse=True)[:3]
 
     return {
         "churn_probability": round(probability, 3),

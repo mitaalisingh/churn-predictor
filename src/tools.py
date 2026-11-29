@@ -1,4 +1,5 @@
 from src.predict import predict_churn
+from src.timing import timed
 from src.search import (
     EmbeddingSearch, Reranker, best_chunk_per_document, build_chunks, load_documents,
 )
@@ -23,10 +24,12 @@ class PlaybookSearch:
         self.reranker = Reranker(self.chunks)
 
     def __call__(self, query):
-        candidates = self.embedding.search(query, CANDIDATE_POOL)
+        with timed("search"):
+            candidates = self.embedding.search(query, CANDIDATE_POOL)
         if candidates[0][1] < MIN_RELEVANCE:
             return {"results": [], "note": "nothing relevant in the playbook"}
-        ranked = self.reranker.rerank(query, candidates, CANDIDATE_POOL)
+        with timed("rerank"):
+            ranked = self.reranker.rerank(query, candidates, CANDIDATE_POOL)
         best = best_chunk_per_document(ranked, self.chunks)[:DOCUMENTS_RETURNED]
         return {"results": [{"document": doc, "passage": self.chunks[i]["text"]} for doc, _, i in best]}
 

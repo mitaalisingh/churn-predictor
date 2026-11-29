@@ -8,6 +8,7 @@ nothing is written. The free tier costs nothing, so cost_usd is always 0.0.
 """
 import json
 import os
+from collections import Counter
 import sys
 import time
 from datetime import date
@@ -89,8 +90,9 @@ def main(pause):
         print(f"{case['id']:<24} {'PASS' if passed else 'FAIL'}  ({result['mode']}) {reason}")
         rows.append({
             "id": case["id"], "category": case["category"], "passed": passed, "reason": reason,
-            "mode": result["mode"], "tokens": result["tokens"]["total"], "latency_s": result["latency_s"],
-            "answer": result["answer"],
+            "mode": result["mode"], "fallback_reason": result["fallback_reason"],
+            "tokens": result["tokens"]["total"], "latency_s": result["latency_s"],
+            "stage_seconds": result["stage_seconds"], "answer": result["answer"],
         })
 
     by_category = {}
@@ -104,6 +106,10 @@ def main(pause):
         "cases_total": len(rows),
         "cases_passed": sum(r["passed"] for r in rows),
         "fallbacks": sum(r["mode"] == "fallback" for r in rows),
+        "fallback_reasons": dict(Counter(r["fallback_reason"] for r in rows if r["fallback_reason"])),
+        "stage_seconds_total": {
+            stage: round(sum(r["stage_seconds"][stage] for r in rows), 2) for stage in rows[0]["stage_seconds"]
+        },
         "by_category": by_category,
         "tokens_total": sum(r["tokens"] for r in rows),
         "average_latency_s": round(sum(r["latency_s"] for r in rows) / len(rows), 2),

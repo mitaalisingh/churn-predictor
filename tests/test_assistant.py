@@ -17,6 +17,10 @@ class ServerDown(Exception):
     code = 500
 
 
+class Unavailable(Exception):
+    code = 503
+
+
 class FakeClient:
     """Plays back a scripted list of replies (or errors). No network, no key."""
 
@@ -129,6 +133,41 @@ def test_persistent_rate_limit_falls_back_after_two_retries(bundle):
     assert "429" in result["fallback_reason"]
     assert sleeps == [2, 4]
     assert len(client.histories) == 3  # one try plus two retries
+
+
+def test_503_is_retried_like_429_then_succeeds(bundle):
+    bot, _, sleeps = make(bundle, [Unavailable(), Unavailable(), final("Hello.")])
+    result = bot.ask("Hi")
+    assert result["mode"] == "llm"
+    assert sleeps == [2, 4]
+
+
+def test_persistent_503_falls_back_after_two_retries(bundle):
+    bot, client, sleeps = make(bundle, [Unavailable(), Unavailable(), Unavailable()])
+    result = bot.ask("The bill is too high")
+    assert result["mode"] == "fallback"
+    assert "503" in result["fallback_reason"]
+    assert sleeps == [2, 4]
+    assert len(client.histories) == 3
+
+
+def test_other_server_errors_are_not_retried(bundle):
+    bot, client, sleeps = make(bundle, [ServerDown()])
+    bot.ask("Hi")
+    assert sleeps == [] and len(client.histories) == 1
+
+
+def test_every_request_reports_time_per_stage(bundle, customer):
+    script = [
+        LLMReply(tool_calls=[ToolCall("predict_churn", {"customer": customer}, id="1")]),
+        final("Done."),
+    ]
+    bot, _, _ = make(bundle, script)
+    result = bot.ask("How risky?", customer=customer)
+    stages = result["stage_seconds"]
+    assert set(stages) == {"predict", "explain", "search", "rerank", "llm", "backoff", "total"}
+    assert stages["predict"] > 0 and stages["explain"] > 0 and stages["llm"] >= 0
+    assert stages["total"] >= stages["predict"] + stages["explain"]
 
 
 def test_round_limit_stops_a_model_that_never_answers(bundle):
