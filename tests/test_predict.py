@@ -2,7 +2,11 @@ from pathlib import Path
 
 import pytest
 
-from src.predict import describe_factor, load_bundle, predict_churn, validate_customer
+import pandas as pd
+
+from src.predict import (
+    describe_factor, explain_batch, load_bundle, predict_churn, validate_customer, validate_dataframe,
+)
 from src.train import MODEL_PATH
 
 
@@ -59,3 +63,41 @@ def test_factor_descriptions_use_the_customers_real_values(bundle, customer):
 def test_predicted_factors_are_readable_sentences(bundle, customer):
     for factor in predict_churn(bundle, customer)["top_factors_raising_risk"]:
         assert factor.startswith(("tenure =", "MonthlyCharges =", "Contract is"))
+
+
+def make_table(customer, n=3):
+    return pd.DataFrame([customer] * n)
+
+
+def test_a_good_table_has_no_problems_and_extra_columns_are_allowed(bundle, customer):
+    table = make_table(customer)
+    table["customerID"] = ["a", "b", "c"]
+    table["Churn"] = ["Yes", "No", "No"]
+    assert validate_dataframe(bundle, table) == []
+
+
+def test_table_problems_are_summarised_per_column(bundle, customer):
+    table = make_table(customer)
+    table.loc[0, "Contract"] = "Weekly"
+    table.loc[1, "tenure"] = -5
+    table.loc[2, "MonthlyCharges"] = None
+    problems = validate_dataframe(bundle, table)
+    assert any(p.startswith("Contract: 1 rows") and "Weekly" in p for p in problems)
+    assert any(p.startswith("tenure: 1 rows are outside the range") for p in problems)
+    assert any(p.startswith("MonthlyCharges: 1 rows are blank") for p in problems)
+
+
+def test_a_table_with_missing_columns_is_rejected_with_the_names(bundle):
+    problems = validate_dataframe(bundle, pd.DataFrame({"tenure": [1]}))
+    assert len(problems) == 1 and "missing columns" in problems[0] and "Contract" in problems[0]
+
+
+def test_batch_explanations_match_the_single_customer_result(bundle, customer):
+    other = {**customer, "tenure": 60, "Contract": "Two year"}
+    table = pd.DataFrame([customer, other])
+    probabilities, factors = explain_batch(bundle, table)
+    for i, row in enumerate([customer, other]):
+        single = predict_churn(bundle, row)
+        assert round(float(probabilities[i]), 3) == single["churn_probability"]
+        assert [describe_factor(bundle, row, name) for name, _ in factors[i]] == single["top_factors_raising_risk"]
+    assert all(len(f) <= 3 for f in factors)
