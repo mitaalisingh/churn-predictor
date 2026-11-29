@@ -75,6 +75,18 @@ streamlit run app.py             # open the app
 python -m pytest                 # run the tests
 ```
 
+## Screenshots
+
+![Risk level and top reasons for a high-risk customer](docs/images/01-risk-level-and-reasons.jpg)
+
+*A customer entered by hand (1 month of tenure, month-to-month contract, fiber optic, electronic check, paperless billing): the churn model says HIGH, an estimated 41%, with its top reasons.*
+
+![Assistant answer shown as a fallback](docs/images/02-fallback-answer.jpg)
+
+*The same customer's assistant answer. This is a fallback, not a Gemini answer: the free-tier Gemini API returned a rate-limit error (429) after 2 retries, so the app flagged it and quoted the playbook passage directly.*
+
+No screenshot of a Gemini answer with cited sources is included, because the Gemini API was rate-limited when these screenshots were taken.
+
 ## Setup
 
 ```
